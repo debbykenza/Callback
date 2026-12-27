@@ -1,10 +1,12 @@
 import json
 import re
 
+from app.llm.errors import LLMError
+
 
 def parse_json_response(text: str) -> dict:
     """Extrait un objet JSON de la reponse d'un LLM, en tolerant les blocs ```json ... ```
-    ou du texte autour. Leve ValueError si rien d'exploitable n'est trouve."""
+    ou du texte autour. Leve LLMError si rien d'exploitable n'est trouve."""
 
     cleaned = text.strip()
     fence_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, re.DOTALL)
@@ -18,4 +20,4 @@ def parse_json_response(text: str) -> dict:
     try:
         return json.loads(cleaned)
     except json.JSONDecodeError as exc:
-        raise ValueError(f"Reponse LLM non-JSON exploitable : {text[:200]}") from exc
+        raise LLMError("L'IA a renvoyé une réponse inutilisable. Réessaie.") from exc

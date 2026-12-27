@@ -5,6 +5,7 @@
 	import { browser } from '$app/environment';
 	import { getSession, sendAnswer, endSession, listPersonas, API_BASE } from '$lib/api.js';
 	import { personaColor, personaInitial, personaHairStyle } from '$lib/personas.js';
+	import { getToken } from '$lib/auth.js';
 	import { VoiceInterview, wsUrlFor } from '$lib/voice.js';
 	import PersonaFace from '$lib/components/PersonaFace.svelte';
 
@@ -125,6 +126,7 @@
 
 	async function finish() {
 		ending = true;
+		error = null;
 		try {
 			if (voiceMode) await stopVoice();
 			if (isFullscreen) await toggleFullscreen();
@@ -151,11 +153,13 @@
 		cameraNote = '';
 		voiceMode = true;
 		voiceStatus = 'connecting';
-		voice = new VoiceInterview(
+		const call = new VoiceInterview(
 			wsUrlFor(API_BASE, id),
+			getToken(),
 			{
 				onStatus: (state) => {
 					if (state === 'ready') voiceStatus = 'ready';
+					if (state === 'finished') session = { ...session, status: 'ready_to_end' };
 				},
 				onTranscript: (t) => {
 					session = { ...session, messages: [...session.messages, { role: t.role, content: t.text }] };
@@ -166,6 +170,8 @@
 					voiceStatus = 'error';
 				},
 				onClose: () => {
+					if (voice !== call) return;
+					voice = null;
 					voiceMode = false;
 					stopLevelLoop();
 				},
@@ -175,13 +181,16 @@
 			},
 			{ video: true }
 		);
+		voice = call;
 		try {
-			await voice.start();
+			await call.start();
 			await tick();
-			if (selfVideoEl) selfVideoEl.srcObject = voice.mediaStream;
-			cameraReady = voice.videoAvailable;
+			if (voice !== call) return;
+			if (selfVideoEl) selfVideoEl.srcObject = call.mediaStream;
+			cameraReady = call.videoAvailable;
 			levelLoopId = requestAnimationFrame(levelLoop);
 		} catch (e) {
+			if (voice !== call) return; // raccroche pendant la connexion
 			error = e.message ?? "Impossible d'acceder au micro.";
 			voiceStatus = 'error';
 			voiceMode = false;
@@ -192,8 +201,9 @@
 	async function stopVoice() {
 		stopLevelLoop();
 		if (selfVideoEl) selfVideoEl.srcObject = null;
-		voice?.stop();
+		const call = voice;
 		voice = null;
+		await call?.stop();
 		voiceMode = false;
 		cameraReady = false;
 		try {
@@ -264,7 +274,7 @@
 				<button
 					type="button"
 					on:click={voiceMode ? stopVoice : startVoice}
-					disabled={isOver || ending}
+					disabled={(isOver && !voiceMode) || ending}
 					class="flex items-center gap-1.5 rounded-lg px-4 py-2 text-[13.5px] font-semibold disabled:opacity-50"
 					class:bg-teal-900={voiceMode}
 					class:text-white={voiceMode}

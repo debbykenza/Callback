@@ -1,26 +1,51 @@
 import { PUBLIC_API_URL } from '$env/static/public';
-import { getToken } from './auth.js';
+import { auth, getToken } from './auth.js';
 
 const BASE = PUBLIC_API_URL;
 
 export const API_BASE = BASE;
 
-/** @param {Response} res */
-async function unwrap(res) {
+/**
+ * Envoie une requete et renvoie le JSON recu, ou leve une erreur au message affichable.
+ * @param {string} path
+ * @param {RequestInit} [options]
+ */
+async function request(path, options) {
+	const res = await send(path, options);
+	return res.status === 204 ? null : res.json();
+}
+
+/**
+ * @param {string} path
+ * @param {RequestInit} [options]
+ */
+async function send(path, options) {
+	/** @type {Response} */
+	let res;
+	try {
+		res = await fetch(`${BASE}${path}`, options);
+	} catch {
+		// Backend arrete, ou erreur non geree : le navigateur dit seulement « Failed to fetch ».
+		throw new Error(
+			"Le serveur ne répond pas. Vérifie que le backend tourne et regarde s'il affiche une erreur, puis réessaie."
+		);
+	}
 	if (!res.ok) {
-		let detail = res.statusText;
+		// @ts-ignore
+		if (res.status === 401 && options?.headers?.Authorization) auth.expire();
+		let detail = `Une erreur s'est produite (code ${res.status}).`;
 		try {
 			const body = await res.json();
-			detail = body.detail ?? detail;
+			if (typeof body.detail === 'string') detail = body.detail;
 		} catch {
-			// pas de corps JSON, on garde le statusText
+			// pas de corps JSON, on garde le message general
 		}
 		const err = new Error(detail);
 		// @ts-ignore
 		err.status = res.status;
 		throw err;
 	}
-	return res.json();
+	return res;
 }
 
 /** @param {Record<string, string>} [extra] */
@@ -32,83 +57,143 @@ function authHeaders(extra = {}) {
 // --- Auth ---
 
 export async function registerUser(email, password, name = '') {
-	return unwrap(
-		await fetch(`${BASE}/api/auth/register`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ email, password, name })
-		})
-	);
+	return request('/api/auth/register', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ email, password, name })
+	});
 }
 
 export async function loginUser(email, password) {
-	return unwrap(
-		await fetch(`${BASE}/api/auth/login`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ email, password })
-		})
-	);
+	return request('/api/auth/login', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ email, password })
+	});
+}
+
+export async function forgotPassword(email) {
+	return request('/api/auth/forgot-password', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ email })
+	});
+}
+
+export async function resetPassword(token, password) {
+	return request('/api/auth/reset-password', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ token, password })
+	});
+}
+
+export async function changePassword(currentPassword, newPassword) {
+	return request('/api/auth/change-password', {
+		method: 'POST',
+		headers: authHeaders({ 'Content-Type': 'application/json' }),
+		body: JSON.stringify({ current_password: currentPassword, new_password: newPassword })
+	});
+}
+
+export async function deleteAccount(password) {
+	return request('/api/auth/delete-account', {
+		method: 'POST',
+		headers: authHeaders({ 'Content-Type': 'application/json' }),
+		body: JSON.stringify({ password })
+	});
+}
+
+/** @returns {Promise<{status: string, llm_provider: string}>} */
+export async function getHealth() {
+	return request('/api/health');
 }
 
 // --- Reste de l'API (protege par un token une fois connecte) ---
 
 export async function listPersonas() {
-	return unwrap(await fetch(`${BASE}/api/personas`));
+	return request('/api/personas');
 }
 
 export async function uploadCv(file) {
 	const form = new FormData();
 	form.append('file', file);
-	return unwrap(await fetch(`${BASE}/api/cv`, { method: 'POST', headers: authHeaders(), body: form }));
+	return request('/api/cv', { method: 'POST', headers: authHeaders(), body: form });
 }
 
 export async function createOffer(rawText) {
-	return unwrap(
-		await fetch(`${BASE}/api/offers`, {
-			method: 'POST',
-			headers: authHeaders({ 'Content-Type': 'application/json' }),
-			body: JSON.stringify({ raw_text: rawText })
-		})
-	);
+	return request('/api/offers', {
+		method: 'POST',
+		headers: authHeaders({ 'Content-Type': 'application/json' }),
+		body: JSON.stringify({ raw_text: rawText })
+	});
 }
 
 export async function createSession(cvId, jobOfferId, persona) {
-	return unwrap(
-		await fetch(`${BASE}/api/sessions`, {
-			method: 'POST',
-			headers: authHeaders({ 'Content-Type': 'application/json' }),
-			body: JSON.stringify({ cv_id: cvId, job_offer_id: jobOfferId, persona })
-		})
-	);
+	return request('/api/sessions', {
+		method: 'POST',
+		headers: authHeaders({ 'Content-Type': 'application/json' }),
+		body: JSON.stringify({ cv_id: cvId, job_offer_id: jobOfferId, persona })
+	});
 }
 
 export async function getSession(id) {
-	return unwrap(await fetch(`${BASE}/api/sessions/${id}`, { headers: authHeaders() }));
+	return request(`/api/sessions/${id}`, { headers: authHeaders() });
 }
 
 export async function sendAnswer(id, content) {
-	return unwrap(
-		await fetch(`${BASE}/api/sessions/${id}/messages`, {
-			method: 'POST',
-			headers: authHeaders({ 'Content-Type': 'application/json' }),
-			body: JSON.stringify({ content })
-		})
-	);
+	return request(`/api/sessions/${id}/messages`, {
+		method: 'POST',
+		headers: authHeaders({ 'Content-Type': 'application/json' }),
+		body: JSON.stringify({ content })
+	});
 }
 
 export async function endSession(id) {
-	return unwrap(await fetch(`${BASE}/api/sessions/${id}/end`, { method: 'POST', headers: authHeaders() }));
+	return request(`/api/sessions/${id}/end`, { method: 'POST', headers: authHeaders() });
 }
 
 export async function getSummary(id) {
-	return unwrap(await fetch(`${BASE}/api/sessions/${id}/summary`, { headers: authHeaders() }));
+	return request(`/api/sessions/${id}/summary`, { headers: authHeaders() });
+}
+
+/** Reponses donnees et versions ameliorees (redigees par l'IA au premier appel, puis enregistrees). */
+export async function getAnswerReview(id) {
+	return request(`/api/sessions/${id}/answer-review`, { method: 'POST', headers: authHeaders() });
+}
+
+export async function getSummaryPdf(id) {
+	return (await send(`/api/sessions/${id}/summary.pdf`, { headers: authHeaders() })).blob();
 }
 
 export async function listHistory() {
-	return unwrap(await fetch(`${BASE}/api/history`, { headers: authHeaders() }));
+	return request('/api/history', { headers: authHeaders() });
 }
 
 export async function retrySession(id) {
-	return unwrap(await fetch(`${BASE}/api/sessions/${id}/retry`, { method: 'POST', headers: authHeaders() }));
+	return request(`/api/sessions/${id}/retry`, { method: 'POST', headers: authHeaders() });
+}
+
+// --- Demo sans compte ---
+
+export async function getDemo() {
+	return request('/api/demo');
+}
+
+/** Envoie la reponse a la premiere question, ce qui cree la demo. */
+export async function startDemo(content) {
+	return request('/api/demo', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ content })
+	});
+}
+
+/** @param {string} id @param {string} content @param {number} answered nombre de reponses deja envoyees */
+export async function answerDemo(id, content, answered) {
+	return request(`/api/demo/${id}/answers`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ content, answered })
+	});
 }

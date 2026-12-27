@@ -1,88 +1,158 @@
 """Relais de l'entretien vocal (V2) : fait le pont entre le navigateur (audio brut
 sur une WebSocket) et l'API Gemini Live de Google (voix-a-voix + function calling).
 
-IMPORTANT (a lire avant de debugger) : ce module a ete ecrit et verifie contre le
-SDK `google-genai` installe (noms de champs, signatures de methodes), mais n'a PAS
-pu etre teste en conditions reelles (pas de cle API Gemini disponible dans
-l'environnement ou ce projet a ete construit). Si quelque chose ne colle pas avec
-la reponse reelle de l'API, commence par activer les logs (`print` dans
-`_forward_gemini_to_browser`) pour voir la forme exacte des messages recus.
+IMPORTANT (a lire avant de debugger) : ce module est teste avec une fausse session
+Gemini (voir backend/voice_test.py), mais n'a PAS ete essaye avec la vraie API ni un
+vrai micro. Si quelque chose ne colle pas avec la reponse reelle de l'API, ajoute un
+`print(response)` dans `_forward_gemini_to_browser` pour voir les messages recus.
 
 Principe :
-- Le navigateur envoie de l'audio brut (PCM16, 16kHz, mono) en frames binaires sur
-  la WebSocket `/ws/sessions/{id}/voice`, et peut envoyer un message texte JSON
-  {"type": "end"} pour couper proprement.
+- Le premier message du navigateur doit etre {"type": "auth", "token": "<JWT>"} : un
+  WebSocket natif ne peut pas envoyer de header Authorization, et un token dans
+  l'URL se retrouverait dans les logs du serveur. Sans token valide, ou si
+  l'entretien appartient a un autre compte, la connexion est refusee avant tout
+  appel a Gemini.
+- Ensuite le navigateur envoie de l'audio brut (PCM16, 16kHz, mono) en frames
+  binaires, et peut envoyer {"type": "end"} pour couper proprement.
 - Ce module relaie cet audio vers Gemini Live, recoit les reponses (audio 24kHz +
   transcriptions texte + appels d'outil), et renvoie au navigateur :
     - des frames binaires (audio de reponse, PCM16 24kHz)
     - des messages JSON {"type": "transcript", "role": "user"|"assistant", "text": "..."}
-    - des messages JSON {"type": "status", ...} et {"type": "error", "message": "..."}
-- L'appel d'outil `lookup_cv` permet a Gemini d'aller chercher un extrait pertinent
-  du CV (meme recherche par similarite que le mode texte) avant de poser une
-  question ancree dans le concret.
-- Chaque tour de parole termine (transcription input/output) est sauvegarde comme
-  Message en base, exactement comme en mode texte : la fiche recapitulative et
-  l'historique fonctionnent donc sans aucun changement.
+    - des messages JSON {"type": "status", "state": "ready"|"interrupted"|"finished"}
+      et {"type": "error", "message": "..."}
+- La conversation deja enregistree (ecrite ou orale) est envoyee a Gemini au
+  demarrage : l'entretien reprend a la question en cours.
+- L'outil `start_step` est appele par Gemini avant chaque nouvelle question. Il
+  renvoie l'extrait de CV pertinent (meme recherche par similarite que le mode
+  texte) et enregistre l'avancement (`current_slot_index`) : on peut donc aussi
+  raccrocher et continuer a l'ecrit sans repartir en arriere.
+- Chaque tour de parole est sauvegarde comme Message en base, exactement comme en
+  mode texte : la fiche recapitulative et l'historique fonctionnent sans changement.
 """
 
+import asyncio
 import json
+import logging
 
-from fastapi import WebSocket
+from fastapi import WebSocket, WebSocketDisconnect
 from google import genai
 from google.genai import types
 
 from app.config import get_settings
 from app.database import SessionLocal
 from app.models import PERSONAS, InterviewSession, JobOffer, Message
-from app.services.interview_service import _retrieve_cv_context
+from app.security import user_from_access_token
+from app.services.interview_service import CLOSING, OPENING, _retrieve_cv_context
+
+logger = logging.getLogger(__name__)
 
 INPUT_SAMPLE_RATE = 16000
-OUTPUT_SAMPLE_RATE = 24000
+AUTH_TIMEOUT_SECONDS = 10
+
+# Codes de fermeture WebSocket (4000-4999 = reserves aux applications).
+WS_UNAUTHORIZED = 4401
+WS_NOT_FOUND = 4404
+WS_NOT_ACTIVE = 4409
+
+NO_CV_EXTRACT = "Aucun extrait pertinent trouve dans le CV pour ce sujet."
 
 
-def _lookup_cv_declaration() -> types.FunctionDeclaration:
+class VoiceRefused(Exception):
+    """Connexion vocale refusee avant tout appel a Gemini."""
+
+    def __init__(self, code: int, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def _start_step_declaration() -> types.FunctionDeclaration:
     return types.FunctionDeclaration(
-        name="lookup_cv",
+        name="start_step",
         description=(
-            "Cherche un extrait pertinent du CV du candidat sur un sujet ou une "
-            "competence donnee, pour poser une question ancree dans son experience "
-            "reelle plutot qu'une question generique."
+            "A appeler AVANT de passer a une nouvelle etape de l'entretien. Renvoie, "
+            "pour une competence, un extrait du CV du candidat sur lequel appuyer la "
+            "question. Ne pas l'appeler pour une simple relance."
         ),
         parameters_json_schema={
             "type": "object",
             "properties": {
-                "topic": {
-                    "type": "string",
-                    "description": "Le sujet ou la competence a chercher dans le CV (ex: 'React', 'gestion de projet')",
-                }
+                "step": {"type": "integer", "description": "Le numero de l'etape qui commence"}
             },
-            "required": ["topic"],
+            "required": ["step"],
         },
+        # Sans ca, Gemini 3.8 Live peut poser sa question avant d'avoir recu l'extrait.
+        behavior=types.Behavior.BLOCKING,
     )
 
 
-def _build_system_instruction(persona_name: str, persona_tag: str, job_title: str, company: str, required_skills: list[str]) -> str:
-    skills_txt = ", ".join(required_skills) if required_skills else "son parcours general"
+def _build_system_instruction(
+    persona_name: str,
+    persona_tag: str,
+    job_title: str,
+    company: str,
+    slots: list[str],
+    current_step: int = 0,
+    awaiting_followup: bool = False,
+) -> str:
+    labels = {
+        OPENING: "salue le/la candidat(e) et demande-lui de se presenter et de parler de son parcours",
+        CLOSING: f"demande ce qui l'attire dans ce poste chez {company}",
+    }
+    steps_txt = "\n".join(
+        f"  {i}. {labels.get(slot, f'pose une question sur : {slot}')}" for i, slot in enumerate(slots)
+    )
+    end_step = len(slots)
+    followup_txt = (
+        "\nTu as deja relance le/la candidat(e) sur cette etape : ne relance plus, passe a la suivante."
+        if awaiting_followup
+        else ""
+    )
     return f"""Tu es {persona_name}, une recruteuse/recruteur virtuel(le) qui mene a l'oral, en francais,
 un entretien d'embauche pour le poste de {job_title} chez {company}. Ton style : {persona_tag}.
 
-Deroule de l'entretien, dans l'ordre :
-1. Salue le/la candidat(e) et demande-lui de se presenter et de parler de son parcours.
-2. Pose ensuite une question sur chacune de ces competences, une par une : {skills_txt}.
-   AVANT de poser une question sur une competence, appelle l'outil lookup_cv avec cette
-   competence comme sujet, et appuie ta question sur l'extrait trouve (mentionne-le
-   explicitement) plutot que de poser une question generique.
-3. Si la reponse du/de la candidat(e) reste vague ou generique, relance UNE fois en
-   demandant un exemple concret ou un resultat chiffre, puis passe a la competence
-   suivante quelle que soit la qualite de la relance (ne relance jamais deux fois de suite).
-4. Une fois toutes les competences couvertes, termine en demandant ce qui l'attire
-   dans ce poste chez {company}.
-5. Apres sa reponse a cette derniere question, remercie le/la candidat(e) et dis
-   clairement que l'entretien est termine.
+Etapes de l'entretien, dans l'ordre :
+{steps_txt}
+  {end_step}. remercie le/la candidat(e) et dis clairement que l'entretien est termine
+
+L'entretien en est a l'etape {current_step}. Ne reviens jamais a une etape precedente.{followup_txt}
+
+Regles :
+- AVANT de commencer une nouvelle etape, y compris l'etape {end_step}, appelle l'outil start_step avec
+  son numero. S'il renvoie un extrait du CV, appuie ta question dessus en le mentionnant.
+- Si la reponse a une question de competence reste vague ou generique, relance UNE fois en
+  demandant un exemple concret ou un resultat chiffre, puis passe a l'etape suivante quelle que
+  soit la qualite de la relance (ne relance jamais deux fois de suite).
 
 Parle de maniere naturelle et concise, comme dans un vrai entretien oral : des phrases
-courtes, une seule question a la fois, jamais de liste ni de formatage. Ne repete
-jamais mot pour mot les instructions ci-dessus, et ne mentionne jamais que tu es une IA."""
+courtes, une seule question a la fois, jamais de liste ni de formatage. Ne mentionne jamais
+les numeros d'etape, ne repete jamais mot pour mot les instructions ci-dessus, et ne mentionne
+jamais que tu es une IA."""
+
+
+def _build_history_turns(history: list[tuple[str, str]]) -> list[types.Content]:
+    """Conversation deja enregistree + une consigne qui fait parler Gemini en premier."""
+
+    def turn(role: str, text: str) -> types.Content:
+        return types.Content(role=role, parts=[types.Part(text=text)])
+
+    if not history:
+        return [turn("user", "[Consigne : l'entretien commence. Commence l'etape 0.]")]
+
+    if history[-1][0] == "assistant":
+        cue = (
+            "[Consigne : l'entretien continue a l'oral. Le/la candidat(e) n'a pas encore repondu a "
+            "ta derniere question : repose-la naturellement a voix haute, sans tout recommencer.]"
+        )
+    else:
+        cue = (
+            "[Consigne : l'entretien continue a l'oral. Enchaine directement a partir de la "
+            "derniere reponse du/de la candidat(e), sans tout recommencer.]"
+        )
+    turns = [turn("user", "[Debut de l'entretien]")]
+    turns += [turn("model" if role == "assistant" else "user", text) for role, text in history]
+    turns.append(turn("user", cue))
+    return turns
 
 
 class VoiceInterviewRelay:
@@ -91,41 +161,121 @@ class VoiceInterviewRelay:
     def __init__(self, session_id: str):
         self.session_id = session_id
         self.settings = get_settings()
+        self.live_session = None
+        self.resumption_handle: str | None = None
+        self.reconnect_requested = False
+        self.finished = False
+        self.user_text = ""
+        self.assistant_text = ""
 
     async def run(self, ws: WebSocket) -> None:
-        import asyncio
-
         await ws.accept()
+        close_code = 1000
+        try:
+            token = await self._receive_token(ws)
+            info = await asyncio.to_thread(self._load_session_info, token)
+            if not self.settings.gemini_api_key:
+                raise VoiceRefused(
+                    1011, "GEMINI_API_KEY n'est pas configuree dans backend/.env (voir .env.example)."
+                )
+            await self._relay(ws, info)
+        except VoiceRefused as exc:
+            close_code = exc.code
+            await self._send_json_quietly(ws, {"type": "error", "message": exc.message})
+        except WebSocketDisconnect:
+            pass
+        except Exception as exc:  # noqa: BLE001 - on relaie n'importe quelle erreur au client
+            logger.exception("Entretien vocal interrompu")
+            close_code = 1011
+            await self._send_json_quietly(ws, {"type": "error", "message": f"Erreur Gemini Live : {exc}"})
+        finally:
+            # Raccrocher au milieu d'une phrase ne doit pas perdre ce qui a deja ete dit.
+            await self._flush_transcripts(ws)
+            try:
+                await ws.close(code=close_code)
+            except Exception:  # deja ferme cote navigateur
+                pass
 
-        session_info = await asyncio.to_thread(self._load_session_info)
-        if session_info is None:
-            await ws.send_json({"type": "error", "message": "Entretien introuvable."})
-            await ws.close()
-            return
+    async def _receive_token(self, ws: WebSocket) -> str:
+        try:
+            message = await asyncio.wait_for(ws.receive(), timeout=AUTH_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            message = {}
+        if message.get("type") == "websocket.disconnect":
+            raise WebSocketDisconnect(message.get("code", 1000))
+        try:
+            payload = json.loads(message.get("text") or "")
+        except json.JSONDecodeError:
+            payload = None
+        if isinstance(payload, dict) and payload.get("type") == "auth" and isinstance(payload.get("token"), str):
+            return payload["token"]
+        raise VoiceRefused(WS_UNAUTHORIZED, "Session invalide ou expiree, reconnecte-toi.")
 
-        if not self.settings.gemini_api_key:
-            await ws.send_json(
-                {
-                    "type": "error",
-                    "message": "GEMINI_API_KEY n'est pas configuree dans backend/.env (voir .env.example).",
-                }
-            )
-            await ws.close()
-            return
-
-        persona_id, persona_meta, job_title, company, required_skills = session_info
-
+    async def _relay(self, ws: WebSocket, info: dict) -> None:
+        """Relaie l'audio jusqu'a la fin. Google coupe chaque connexion au bout d'environ
+        10 minutes : on en rouvre alors une autre, sans que le navigateur le voie."""
         client = genai.Client(api_key=self.settings.gemini_api_key)
-        config = types.LiveConnectConfig(
+        browser_task = asyncio.create_task(self._forward_browser_to_gemini(ws))
+        first_connection = True
+        try:
+            while True:
+                self.reconnect_requested = False
+                config = self._build_live_config(info)
+                async with client.aio.live.connect(
+                    model=self.settings.gemini_live_model, config=config
+                ) as live_session:
+                    if self.resumption_handle is None:
+                        await live_session.send_client_content(
+                            turns=_build_history_turns(info["history"]), turn_complete=True
+                        )
+                    self.live_session = live_session
+                    if first_connection:
+                        await ws.send_json({"type": "status", "state": "ready"})
+                        first_connection = False
+
+                    gemini_task = asyncio.create_task(self._forward_gemini_to_browser(ws, live_session))
+                    try:
+                        await asyncio.wait({browser_task, gemini_task}, return_when=asyncio.FIRST_COMPLETED)
+                    finally:
+                        self.live_session = None
+                        if not gemini_task.done():
+                            gemini_task.cancel()
+                        gemini_result = (await asyncio.gather(gemini_task, return_exceptions=True))[0]
+
+                if browser_task.done():
+                    browser_task.result()
+                    return
+                if self.finished:
+                    return
+                if not self.reconnect_requested:
+                    if isinstance(gemini_result, Exception):
+                        raise gemini_result
+                    return
+                await self._flush_transcripts(ws)
+                if self.resumption_handle is None:
+                    info = await asyncio.to_thread(self._reload_session_info)
+        finally:
+            browser_task.cancel()
+            await asyncio.gather(browser_task, return_exceptions=True)
+
+    def _build_live_config(self, info: dict) -> types.LiveConnectConfig:
+        persona_meta = PERSONAS[info["persona"]]
+        return types.LiveConnectConfig(
             response_modalities=["AUDIO"],
             system_instruction=_build_system_instruction(
-                persona_meta["name"], persona_meta["tag"], job_title, company, required_skills
+                persona_meta["name"],
+                persona_meta["tag"],
+                info["job_title"],
+                info["company"],
+                info["slots"],
+                info["current_step"],
+                info["awaiting_followup"],
             ),
-            tools=[types.Tool(function_declarations=[_lookup_cv_declaration()])],
+            tools=[types.Tool(function_declarations=[_start_step_declaration()])],
             speech_config=types.SpeechConfig(
                 voice_config=types.VoiceConfig(
                     prebuilt_voice_config=types.PrebuiltVoiceConfig(
-                        voice_name=self.settings.gemini_voice_for(persona_id)
+                        voice_name=self.settings.gemini_voice_for(info["persona"])
                     )
                 )
             ),
@@ -134,76 +284,131 @@ class VoiceInterviewRelay:
             context_window_compression=types.ContextWindowCompressionConfig(
                 sliding_window=types.SlidingWindow()
             ),
+            session_resumption=types.SessionResumptionConfig(handle=self.resumption_handle),
         )
-
-        try:
-            async with client.aio.live.connect(model=self.settings.gemini_live_model, config=config) as live_session:
-                await ws.send_json({"type": "status", "state": "ready"})
-                browser_task = asyncio.create_task(self._forward_browser_to_gemini(ws, live_session))
-                gemini_task = asyncio.create_task(self._forward_gemini_to_browser(ws, live_session))
-                _done, pending = await asyncio.wait(
-                    {browser_task, gemini_task}, return_when=asyncio.FIRST_COMPLETED
-                )
-                for task in pending:
-                    task.cancel()
-        except Exception as exc:  # noqa: BLE001 - on relaie n'importe quelle erreur au client
-            try:
-                await ws.send_json({"type": "error", "message": f"Erreur Gemini Live : {exc}"})
-            except Exception:
-                pass
-        finally:
-            try:
-                await ws.close()
-            except Exception:
-                pass
 
     # --- DB helpers (executes sur un thread separe via asyncio.to_thread : la
     #     session SQLAlchemy est synchrone et ne doit pas etre partagee entre
     #     coroutines concurrentes) ---
 
-    def _load_session_info(self):
+    def _load_session_info(self, token: str) -> dict:
+        """Verifie le token et le proprietaire de l'entretien, puis charge son etat."""
         db = SessionLocal()
         try:
+            user = user_from_access_token(db, token)
+            if user is None:
+                raise VoiceRefused(WS_UNAUTHORIZED, "Session invalide ou expiree, reconnecte-toi.")
             session = db.get(InterviewSession, self.session_id)
-            if session is None:
-                return None
-            job_offer = db.get(JobOffer, session.job_offer_id)
-            persona_meta = PERSONAS[session.persona]
-            return session.persona, persona_meta, job_offer.title, job_offer.company, job_offer.required_skills
+            # Meme reponse que l'entretien n'existe pas ou soit a quelqu'un d'autre.
+            if session is None or session.user_id != user.id:
+                raise VoiceRefused(WS_NOT_FOUND, "Entretien introuvable.")
+            if session.status != "active":
+                raise VoiceRefused(WS_NOT_ACTIVE, "Cet entretien est deja termine.")
+            return self._session_info(db, session)
         finally:
             db.close()
+
+    def _reload_session_info(self) -> dict:
+        db = SessionLocal()
+        try:
+            return self._session_info(db, db.get(InterviewSession, self.session_id))
+        finally:
+            db.close()
+
+    @staticmethod
+    def _session_info(db, session: InterviewSession) -> dict:
+        job_offer = db.get(JobOffer, session.job_offer_id)
+        return {
+            "persona": session.persona,
+            "job_title": job_offer.title,
+            "company": job_offer.company,
+            "slots": list(session.slots),
+            "current_step": session.current_slot_index,
+            "awaiting_followup": session.awaiting_followup,
+            "history": [(m.role, m.content) for m in session.messages],
+        }
 
     def _save_message(self, role: str, content: str) -> None:
         db = SessionLocal()
         try:
+            if db.get(InterviewSession, self.session_id) is None:
+                return  # compte supprime pendant l'appel : ne rien garder
             db.add(Message(session_id=self.session_id, role=role, content=content, is_followup=False))
             db.commit()
         finally:
             db.close()
 
-    def _lookup_cv(self, topic: str) -> str:
+    def _start_step(self, step) -> str:
+        """Enregistre l'avancement et renvoie de quoi poser la question de cette etape."""
         db = SessionLocal()
         try:
             session = db.get(InterviewSession, self.session_id)
-            if session is None:
-                return "CV introuvable."
-            extract = _retrieve_cv_context(db, session.cv_id, topic)
-            return extract or "Aucun extrait pertinent trouve dans le CV pour ce sujet."
+            slots = session.slots
+            # Le JSON de l'outil peut arriver en flottant (2.0) ; bool est exclu.
+            if isinstance(step, bool) or not isinstance(step, (int, float)) or not 0 <= step <= len(slots):
+                return f"Etape inconnue. Les etapes vont de 0 a {len(slots)}."
+            step = int(step)
+            if step < session.current_slot_index:
+                return f"Cette etape est deja passee. L'entretien en est a l'etape {session.current_slot_index}."
+
+            if step > session.current_slot_index:
+                session.current_slot_index = step
+                session.awaiting_followup = False
+                if step == len(slots):
+                    session.status = "ready_to_end"
+                db.commit()
+
+            if step == len(slots):
+                self.finished = True
+                return "Remercie le/la candidat(e) et conclus l'entretien."
+            if slots[step] in (OPENING, CLOSING):
+                return "Tu peux poser la question de cette etape."
+            try:
+                extract = _retrieve_cv_context(db, session.cv_id, slots[step])
+            except Exception:  # noqa: BLE001 - une recherche ratee ne doit pas couper l'appel
+                logger.exception("Recherche dans le CV impossible")
+                extract = ""
+            return extract or NO_CV_EXTRACT
         finally:
             db.close()
 
     # --- Relais audio ---
 
-    async def _forward_browser_to_gemini(self, ws: WebSocket, live_session) -> None:
+    async def _send_json_quietly(self, ws: WebSocket, payload: dict) -> None:
+        try:
+            await ws.send_json(payload)
+        except Exception:  # noqa: BLE001 - le navigateur est peut-etre deja parti
+            pass
+
+    async def _flush_transcripts(self, ws: WebSocket) -> None:
+        """Sauvegarde ce qui a ete dit depuis le dernier appel (candidat puis recruteur)."""
+        # Chaque texte n'est vide qu'au moment de sa sauvegarde : si l'appel est coupe
+        # entre les deux, le dernier passage (dans `run`) sauvegarde le reste.
+        for role in ("user", "assistant"):
+            text = getattr(self, f"{role}_text").strip()
+            setattr(self, f"{role}_text", "")
+            if text:
+                await asyncio.to_thread(self._save_message, role, text)
+                await self._send_json_quietly(ws, {"type": "transcript", "role": role, "text": text})
+
+    async def _forward_browser_to_gemini(self, ws: WebSocket) -> None:
         while True:
             message = await ws.receive()
             if message["type"] == "websocket.disconnect":
-                break
+                return
             data = message.get("bytes")
             if data is not None:
-                await live_session.send_realtime_input(
-                    audio=types.Blob(data=data, mime_type=f"audio/pcm;rate={INPUT_SAMPLE_RATE}")
-                )
+                live_session = self.live_session
+                if live_session is None:
+                    continue  # connexion a Gemini en cours d'ouverture
+                try:
+                    await live_session.send_realtime_input(
+                        audio=types.Blob(data=data, mime_type=f"audio/pcm;rate={INPUT_SAMPLE_RATE}")
+                    )
+                except Exception:  # noqa: BLE001
+                    # Connexion Gemini coupee : la tache de reception voit la meme
+                    # coupure et decide de rouvrir ou de signaler l'erreur.
+                    logger.debug("Audio non transmis a Gemini", exc_info=True)
                 continue
             text = message.get("text")
             if text is not None:
@@ -211,56 +416,58 @@ class VoiceInterviewRelay:
                     payload = json.loads(text)
                 except json.JSONDecodeError:
                     continue
-                if payload.get("type") == "end":
-                    break
+                if isinstance(payload, dict) and payload.get("type") == "end":
+                    return
 
     async def _forward_gemini_to_browser(self, ws: WebSocket, live_session) -> None:
-        import asyncio
-
-        current_user_text = ""
-        current_assistant_text = ""
-
-        # IMPORTANT : `live_session.receive()` du SDK google-genai ne renvoie
-        # qu'UN SEUL tour de conversation puis s'arrete (son code fait
-        # `break` des qu'un message a `turn_complete=True`) — ce n'est pas un
-        # flux continu pour toute la duree de la connexion. Il faut donc le
-        # rappeler a chaque nouveau tour, sinon la tache se termine des la
-        # premiere question posee par l'IA, ce qui (via le
-        # `asyncio.wait(..., return_when=FIRST_COMPLETED)` dans `run()`)
-        # coupe toute la connexion — symptome observe : le mode vocal
-        # s'arrete tout seul juste apres la premiere question, et se
-        # reconnecter relance l'entretien depuis le debut.
+        # `live_session.receive()` ne renvoie qu'UN tour de conversation puis
+        # s'arrete (`turn_complete`) : il faut le rappeler a chaque nouveau tour.
         while True:
+            received_anything = False
             async for response in live_session.receive():
+                received_anything = True
+                update = response.session_resumption_update
+                if update and update.resumable and update.new_handle:
+                    self.resumption_handle = update.new_handle
+                if response.go_away is not None:
+                    self.reconnect_requested = True
+
                 server_content = response.server_content
                 if server_content is not None:
                     if server_content.input_transcription and server_content.input_transcription.text:
-                        current_user_text += server_content.input_transcription.text
+                        self.user_text += server_content.input_transcription.text
                     if server_content.output_transcription and server_content.output_transcription.text:
-                        current_assistant_text += server_content.output_transcription.text
+                        self.assistant_text += server_content.output_transcription.text
 
                     if server_content.model_turn:
                         for part in server_content.model_turn.parts or []:
                             if part.inline_data and part.inline_data.data:
                                 await ws.send_bytes(part.inline_data.data)
 
+                    if server_content.interrupted:
+                        # Le candidat a repris la parole : le navigateur doit se taire.
+                        await ws.send_json({"type": "status", "state": "interrupted"})
+
                     if server_content.turn_complete:
-                        if current_user_text.strip():
-                            text_to_save = current_user_text.strip()
-                            await asyncio.to_thread(self._save_message, "user", text_to_save)
-                            await ws.send_json({"type": "transcript", "role": "user", "text": text_to_save})
-                            current_user_text = ""
-                        if current_assistant_text.strip():
-                            text_to_save = current_assistant_text.strip()
-                            await asyncio.to_thread(self._save_message, "assistant", text_to_save)
-                            await ws.send_json({"type": "transcript", "role": "assistant", "text": text_to_save})
-                            current_assistant_text = ""
+                        # On attend que l'au revoir ait ete prononce avant de raccrocher.
+                        said_goodbye = self.finished and bool(self.assistant_text.strip())
+                        await self._flush_transcripts(ws)
+                        if said_goodbye:
+                            await ws.send_json({"type": "status", "state": "finished"})
+                            return
+                        if self.reconnect_requested:
+                            return
 
                 if response.tool_call:
                     function_responses = []
-                    for fc in response.tool_call.function_calls:
-                        topic = (fc.args or {}).get("topic", "")
-                        result_text = await asyncio.to_thread(self._lookup_cv, topic)
-                        function_responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response={"result": result_text}))
+                    for fc in response.tool_call.function_calls or []:
+                        if fc.name == "start_step":
+                            result = await asyncio.to_thread(self._start_step, (fc.args or {}).get("step"))
+                        else:
+                            result = "Outil inconnu."
+                        function_responses.append(
+                            types.FunctionResponse(id=fc.id, name=fc.name, response={"result": result})
+                        )
                     await live_session.send_tool_response(function_responses=function_responses)
-            # `receive()` s'est arrete (fin du tour) : on le rappelle pour le tour suivant.
+            if not received_anything:
+                return  # connexion fermee par Gemini

@@ -21,6 +21,32 @@ class SummaryResult(TypedDict):
     criteria: list[dict]
 
 
+class Exchange(TypedDict):
+    question: str
+    answer: str
+
+
+class AnsweredQuestion(Exchange):
+    """Une question, la reponse donnee, et les relances eventuelles avec leur reponse."""
+
+    followups: list[Exchange]
+
+
+class ImprovedAnswer(TypedDict):
+    improved: str
+    advice: str
+
+
+class InterviewContext(TypedDict):
+    """Tout ce qu'un recruteur aurait sous les yeux au moment de poser sa question."""
+
+    company: str
+    seniority: str
+    offer_text: str
+    cv_text: str
+    history: list[dict]  # [{"role": "assistant" | "user", "content": "..."}], du plus ancien au plus recent
+
+
 class LLMProvider(ABC):
     """Interface commune a tous les fournisseurs de langage (mock, Ollama, OpenAI...).
 
@@ -46,18 +72,27 @@ class LLMProvider(ABC):
         job_title: str,
         is_opening: bool,
         is_closing: bool,
+        context: InterviewContext,
     ) -> str:
-        """Genere la question d'entretien pour un 'slot' donne, en s'appuyant sur un
-        extrait pertinent du CV (retrieval) pour que la question reference du concret."""
+        """Genere la question d'entretien pour un 'slot' donne, a partir de l'offre, du CV
+        (`cv_context` est l'extrait le plus proche de `skill`) et des reponses precedentes."""
 
     @abstractmethod
-    def assess_specificity(self, answer: str) -> bool:
+    def assess_specificity(self, answer: str, question: str = "") -> bool:
         """Renvoie True si la reponse du candidat est deja assez concrete/precise,
         False si une relance ('donne un exemple concret') est utile."""
 
     @abstractmethod
-    def generate_followup(self, persona_name: str, skill: str, previous_question: str) -> str:
-        """Genere une relance quand la reponse precedente etait trop vague."""
+    def generate_followup(
+        self,
+        persona_name: str,
+        skill: str,
+        previous_question: str,
+        answer: str,
+        job_title: str,
+        context: InterviewContext,
+    ) -> str:
+        """Genere une relance a partir de la reponse trop vague que le candidat vient de donner."""
 
     @abstractmethod
     def generate_summary(
@@ -68,8 +103,18 @@ class LLMProvider(ABC):
     ) -> SummaryResult:
         """Genere la fiche recapitulative (points forts / a travailler / criteres notes)."""
 
+    @abstractmethod
+    def improve_answers(
+        self, questions: list[AnsweredQuestion], cv_text: str, job_title: str
+    ) -> list[ImprovedAnswer]:
+        """Propose une version plus convaincante de chaque reponse, dans le meme ordre, sans
+        ajouter de fait absent du CV et des reponses (ce qui manque reste entre crochets)."""
+
 
 class EmbeddingProvider(ABC):
+    # False si la proximite entre deux vecteurs ne dit rien du sens (fournisseur mock).
+    semantic: bool = True
+
     @abstractmethod
     def embed(self, text: str) -> list[float]:
         """Renvoie le vecteur d'embedding d'un texte."""

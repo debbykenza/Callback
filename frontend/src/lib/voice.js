@@ -66,13 +66,16 @@ export function wsUrlFor(apiBaseUrl, sessionId) {
 export class VoiceInterview {
 	/**
 	 * @param {string} wsUrl
+	 * @param {string | null} token Token de connexion, envoye en premier message (un
+	 *   WebSocket natif ne peut pas envoyer de header Authorization).
 	 * @param {VoiceHandlers} handlers
 	 * @param {{video?: boolean}} [options] `video: true` (par defaut) demande aussi la
 	 *   camera pour un retour visuel de toi-meme, cote navigateur uniquement — cette
 	 *   image n'est jamais envoyee au backend ni a Gemini, seul l'audio l'est.
 	 */
-	constructor(wsUrl, handlers = {}, options = {}) {
+	constructor(wsUrl, token, handlers = {}, options = {}) {
 		this.wsUrl = wsUrl;
+		this.token = token;
 		this.handlers = handlers;
 		this.wantVideo = options.video !== false;
 		/** @type {WebSocket | null} */
@@ -92,31 +95,66 @@ export class VoiceInterview {
 		/** @type {AnalyserNode | null} */
 		this.outputAnalyser = null;
 		this.playbackTime = 0;
+		/** @type {Set<AudioBufferSourceNode>} */
+		this.playingSources = new Set();
 		this.active = false;
+		/** true apres stop() : l'utilisateur a raccroche. */
+		this.stopped = false;
+		/** true quand le recruteur a conclu l'entretien. */
+		this.finished = false;
 		/** true si la camera a bien pu etre ouverte (false si refusee/absente). */
 		this.videoAvailable = false;
 	}
 
+	/** Se termine quand l'entretien vocal est pret ; echoue si la connexion est refusee. */
 	async start() {
-		this.ws = new WebSocket(this.wsUrl);
-		this.ws.binaryType = 'arraybuffer';
-		this.ws.onmessage = (event) => this._onMessage(event);
-		this.ws.onerror = () => this.handlers.onError?.('Connexion WebSocket perdue.');
-		this.ws.onclose = () => {
+		// Le micro d'abord : s'il est refuse, aucune connexion ne reste ouverte.
+		try {
+			await this._startMic();
+			if (this.stopped) throw new Error('Appel annule.');
+			await this._connect();
+		} catch (err) {
 			this._stopMic();
-			this.handlers.onClose?.();
-		};
+			this.ws?.close();
+			throw err;
+		}
+	}
 
-		await new Promise((resolve, reject) => {
-			this.ws?.addEventListener('open', () => resolve(undefined), { once: true });
-			this.ws?.addEventListener(
-				'error',
-				() => reject(new Error('Impossible de se connecter au serveur vocal.')),
-				{ once: true }
-			);
+	_connect() {
+		return new Promise((resolve, reject) => {
+			let ready = false;
+			const ws = new WebSocket(this.wsUrl);
+			this.ws = ws;
+			ws.binaryType = 'arraybuffer';
+			ws.onopen = () => ws.send(JSON.stringify({ type: 'auth', token: this.token }));
+			ws.onmessage = (event) => {
+				const payload = this._parseJson(event.data);
+				if (!ready && payload?.type === 'error') {
+					reject(new Error(payload.message));
+					return;
+				}
+				if (!ready && payload?.type === 'status' && payload.state === 'ready') {
+					ready = true;
+					this.active = true; // l'audio du micro part a partir d'ici
+					resolve(undefined);
+				}
+				if (payload) this._onPayload(payload);
+				else if (typeof event.data !== 'string') this._playAudioChunk(event.data);
+			};
+			ws.onclose = async () => {
+				this._stopMic();
+				if (!ready) {
+					reject(new Error('Impossible de se connecter au serveur vocal.'));
+					return;
+				}
+				// Laisse le recruteur finir son au revoir avant de fermer l'ecran d'appel.
+				if (this.finished && !this.stopped) await this._playbackEnd();
+				this.playbackContext?.close().catch(() => {});
+				this.playbackContext = null;
+				this.outputAnalyser = null;
+				this.handlers.onClose?.();
+			};
 		});
-
-		await this._startMic();
 	}
 
 	async _startMic() {
@@ -154,7 +192,6 @@ export class VoiceInterview {
 		// Necessaire pour que onaudioprocess se declenche sur certains navigateurs,
 		// meme si on ne veut pas entendre le micro en direct.
 		this.processorNode.connect(this.audioContext.destination);
-		this.active = true;
 	}
 
 	/** Niveau du micro (0-1), pour animer la tuile "toi" pendant que tu parles. */
@@ -194,22 +231,44 @@ export class VoiceInterview {
 		}
 		this.mediaStream?.getTracks().forEach((t) => t.stop());
 		this.audioContext?.close().catch(() => {});
+		this.audioContext = null;
+		this.inputAnalyser = null;
 	}
 
-	/** @param {MessageEvent} event */
-	_onMessage(event) {
-		if (typeof event.data === 'string') {
-			try {
-				const payload = JSON.parse(event.data);
-				if (payload.type === 'transcript') this.handlers.onTranscript?.(payload);
-				else if (payload.type === 'status') this.handlers.onStatus?.(payload.state);
-				else if (payload.type === 'error') this.handlers.onError?.(payload.message);
-			} catch {
-				// message texte non-JSON : on ignore
-			}
-			return;
+	/** @param {unknown} data @returns {any} null si ce n'est pas du JSON */
+	_parseJson(data) {
+		if (typeof data !== 'string') return null;
+		try {
+			return JSON.parse(data);
+		} catch {
+			return null;
 		}
-		this._playAudioChunk(event.data);
+	}
+
+	/** @param {any} payload */
+	_onPayload(payload) {
+		if (payload.type === 'transcript') this.handlers.onTranscript?.(payload);
+		else if (payload.type === 'error') this.handlers.onError?.(payload.message);
+		else if (payload.type === 'status') {
+			if (payload.state === 'interrupted') this._clearPlayback();
+			if (payload.state === 'finished') {
+				this.finished = true;
+				this.active = false;
+			}
+			this.handlers.onStatus?.(payload.state);
+		}
+	}
+
+	/** Coupe l'audio deja recu mais pas encore joue (tu as repris la parole). */
+	_clearPlayback() {
+		for (const source of this.playingSources) source.stop();
+		this.playingSources.clear();
+		this.playbackTime = 0;
+	}
+
+	_playbackEnd() {
+		const remaining = this.playbackContext ? this.playbackTime - this.playbackContext.currentTime : 0;
+		return new Promise((resolve) => setTimeout(resolve, Math.max(0, remaining * 1000)));
 	}
 
 	/** @param {ArrayBuffer} arrayBuffer */
@@ -234,21 +293,27 @@ export class VoiceInterview {
 
 		const now = this.playbackContext.currentTime;
 		const startAt = Math.max(now, this.playbackTime);
+		source.onended = () => this.playingSources.delete(source);
+		this.playingSources.add(source);
 		source.start(startAt);
 		this.playbackTime = startAt + buffer.duration;
 	}
 
-	stop() {
+	/**
+	 * Raccroche. Se termine quand le serveur a ferme la connexion, donc apres la
+	 * sauvegarde des dernieres paroles (2 secondes au plus).
+	 */
+	async stop() {
+		this.stopped = true;
 		this._stopMic();
-		if (this.ws?.readyState === WebSocket.OPEN) {
-			try {
-				this.ws.send(JSON.stringify({ type: 'end' }));
-			} catch {
-				/* la connexion peut deja etre en train de se fermer */
-			}
+		this._clearPlayback();
+		const ws = this.ws;
+		if (!ws || ws.readyState === WebSocket.CLOSED) return;
+		if (ws.readyState === WebSocket.OPEN) {
+			const closed = new Promise((resolve) => ws.addEventListener('close', resolve, { once: true }));
+			ws.send(JSON.stringify({ type: 'end' }));
+			await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 2000))]);
 		}
-		this.ws?.close();
-		this.playbackContext?.close().catch(() => {});
-		this.playbackContext = null;
+		ws.close();
 	}
 }

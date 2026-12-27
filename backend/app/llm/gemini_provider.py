@@ -10,16 +10,84 @@ Reutilise le SDK `google-genai` deja present dans requirements.txt pour le mode 
 (`Models.generate_content` / `Models.embed_content`), pas l'API Live voix-a-voix.
 """
 
-from google import genai
-from google.genai import types
+import logging
+import random
+import time
 
-from app.llm.base import CVStructured, EmbeddingProvider, LLMProvider, OfferStructured, SummaryResult
+import httpx
+from google import genai
+from google.genai import errors, types
+
+from app.llm import prompts
+from app.llm.base import (
+    AnsweredQuestion,
+    CVStructured,
+    EmbeddingProvider,
+    ImprovedAnswer,
+    InterviewContext,
+    LLMProvider,
+    OfferStructured,
+    SummaryResult,
+)
+from app.llm.errors import LLMError
 from app.llm.json_utils import parse_json_response
+
+logger = logging.getLogger(__name__)
+
+# Pannes passageres cote Google. Le 429 (quota) n'y est pas : attendre quelques secondes n'y
+# change rien, et chaque nouvel essai compterait dans le quota.
+RETRYABLE_CODES = {500, 502, 503}
+RETRY_DELAYS = (1, 2, 4, 8)  # secondes d'attente avant chaque nouvel essai
+TIMEOUT_MS = 60_000
+
+
+def _make_client(api_key: str) -> genai.Client:
+    return genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=TIMEOUT_MS))
+
+
+def _explain(exc: Exception) -> str:
+    if isinstance(exc, httpx.TimeoutException):
+        return "Gemini met trop de temps à répondre. Réessaie dans quelques minutes."
+    if isinstance(exc, httpx.HTTPError):
+        return "Impossible de joindre Gemini. Vérifie ta connexion internet, puis réessaie."
+    if exc.code == 429:
+        return (
+            "La limite d'utilisation de ta clé Gemini est atteinte. Réessaie dans une minute ; "
+            "si ça continue, c'est sans doute la limite du jour, et il faudra attendre demain."
+        )
+    if exc.code in (401, 403) or "api key" in (exc.message or "").lower():
+        return "Gemini refuse la clé API. Vérifie GEMINI_API_KEY dans backend/.env, puis relance le backend."
+    if exc.code == 404:
+        return (
+            "Le modèle Gemini demandé n'existe pas ou plus. Vérifie GEMINI_TEXT_MODEL et "
+            "GEMINI_EMBED_MODEL dans backend/.env, puis relance le backend."
+        )
+    if exc.code >= 500:
+        return "Gemini est surchargé en ce moment. Réessaie dans quelques minutes."
+    return "Gemini a refusé la demande. Le détail est affiché dans le terminal du backend."
+
+
+def _call(method, **kwargs):
+    """Appelle Gemini, en reessayant pendant une quinzaine de secondes si la panne est passagere."""
+    for delay in (*RETRY_DELAYS, None):
+        try:
+            return method(**kwargs)
+        except (errors.APIError, httpx.HTTPError) as exc:
+            if isinstance(exc, errors.APIError):
+                retryable = exc.code in RETRYABLE_CODES
+            else:
+                retryable = not isinstance(exc, httpx.TimeoutException)  # deja attendu TIMEOUT_MS
+            if delay is None or not retryable:
+                logger.error("Appel a Gemini en echec : %s", exc)
+                raise LLMError(_explain(exc)) from exc
+            logger.warning("Gemini indisponible, nouvel essai dans environ %s s : %s", delay, exc)
+            # Un peu de hasard pour ne pas reessayer en meme temps que tout le monde.
+            time.sleep(delay + random.uniform(0, 0.5))
 
 
 class GeminiLLMProvider(LLMProvider):
     def __init__(self, api_key: str, model: str):
-        self.client = genai.Client(api_key=api_key)
+        self.client = _make_client(api_key)
         self.model = model
 
     def _generate(self, system: str, user: str, json_mode: bool = False) -> str:
@@ -27,38 +95,29 @@ class GeminiLLMProvider(LLMProvider):
             system_instruction=system,
             response_mime_type="application/json" if json_mode else None,
         )
-        resp = self.client.models.generate_content(model=self.model, contents=user, config=config)
-        return resp.text or ""
+        resp = _call(self.client.models.generate_content, model=self.model, contents=user, config=config)
+        if not (resp.text or "").strip():
+            raise LLMError("Gemini a renvoyé une réponse vide. Réessaie.")
+        return resp.text
 
     def _generate_json(self, system: str, user: str) -> dict:
         text = self._generate(system, user, json_mode=True)
         return parse_json_response(text)
 
     def extract_cv_structured(self, raw_text: str) -> CVStructured:
-        data = self._generate_json(
-            "Tu extrais les informations cles d'un CV, quel que soit le domaine du "
-            "candidat (informatique, data, mecanique, commerce...). Renvoie un JSON avec "
-            'les cles "skills" (liste de competences concretes et specifiques au domaine '
-            'du candidat, pas de generalites) et "experiences" (liste de phrases courtes '
-            "decrivant les projets/experiences marquants).",
-            raw_text[:6000],
-        )
-        return {"skills": data.get("skills", []), "experiences": data.get("experiences", [])}
+        data = self._generate_json(prompts.EXTRACT_CV, raw_text[:6000])
+        return {
+            "skills": prompts.clean_list(data.get("skills")),
+            "experiences": prompts.clean_list(data.get("experiences")),
+        }
 
     def extract_offer_structured(self, raw_text: str) -> OfferStructured:
-        data = self._generate_json(
-            "Tu extrais les informations cles d'une offre d'emploi, quel que soit le "
-            "domaine du poste (informatique, data, mecanique, commerce...). Renvoie un "
-            'JSON avec les cles "title", "company", "seniority" et "required_skills" '
-            "(liste de competences concretes et specifiques au poste, tirees du texte de "
-            "l'offre, pas de generalites ni de competences web par defaut).",
-            raw_text[:6000],
-        )
+        data = self._generate_json(prompts.EXTRACT_OFFER, raw_text[:6000])
         return {
-            "title": data.get("title", "Poste"),
-            "company": data.get("company", "Entreprise"),
-            "seniority": data.get("seniority", "Non precise"),
-            "required_skills": data.get("required_skills", []),
+            "title": data.get("title") or "Poste",
+            "company": data.get("company") or "Entreprise",
+            "seniority": data.get("seniority") or "Non precise",
+            "required_skills": prompts.clean_list(data.get("required_skills")),
         }
 
     def generate_question(
@@ -70,34 +129,27 @@ class GeminiLLMProvider(LLMProvider):
         job_title: str,
         is_opening: bool,
         is_closing: bool,
+        context: InterviewContext,
     ) -> str:
-        system = (
-            f"Tu es {persona_name}, une recruteuse/recruteur virtuel de style '{persona_tag}' qui mene "
-            f"un entretien d'embauche pour le poste de {job_title}. Pose UNE seule question, "
-            "naturelle et concise, sans preambule."
+        system, user = prompts.question_prompt(
+            persona_name, persona_tag, skill, cv_context, job_title, is_opening, is_closing, context
         )
-        if is_opening:
-            user = "Pose la question d'ouverture d'entretien (presentation du candidat)."
-        elif is_closing:
-            user = "Pose la question de cloture d'entretien (motivation pour le poste)."
-        else:
-            user = (
-                f"Pose une question qui evalue la competence '{skill}', en t'appuyant si pertinent "
-                f"sur cet extrait du CV du candidat : {cv_context[:400]}"
-            )
         return self._generate(system, user).strip()
 
-    def assess_specificity(self, answer: str) -> bool:
-        data = self._generate_json(
-            "Tu evalues si une reponse d'entretien est assez concrete (exemple precis, contexte, "
-            'resultat) ou trop vague/generique. Renvoie {"specific": true} ou {"specific": false}.',
-            answer,
-        )
+    def assess_specificity(self, answer: str, question: str = "") -> bool:
+        data = self._generate_json(prompts.ASSESS, prompts.assess_input(answer, question))
         return bool(data.get("specific", True))
 
-    def generate_followup(self, persona_name: str, skill: str, previous_question: str) -> str:
-        system = f"Tu es {persona_name}, en entretien d'embauche. La reponse precedente etait trop vague."
-        user = f"Relance le candidat pour obtenir un exemple concret lie a '{skill}', en une phrase naturelle."
+    def generate_followup(
+        self,
+        persona_name: str,
+        skill: str,
+        previous_question: str,
+        answer: str,
+        job_title: str,
+        context: InterviewContext,
+    ) -> str:
+        system, user = prompts.followup_prompt(persona_name, skill, previous_question, answer, job_title, context)
         return self._generate(system, user).strip()
 
     def generate_summary(self, transcript: list[dict], job_title: str, required_skills: list[str]) -> SummaryResult:
@@ -117,12 +169,18 @@ class GeminiLLMProvider(LLMProvider):
             "score": int(data.get("score", 0)),
         }
 
+    def improve_answers(
+        self, questions: list[AnsweredQuestion], cv_text: str, job_title: str
+    ) -> list[ImprovedAnswer]:
+        data = self._generate_json(prompts.IMPROVE, prompts.improve_input(questions, cv_text, job_title))
+        return prompts.parse_improved(data, len(questions))
+
 
 class GeminiEmbeddingProvider(EmbeddingProvider):
     def __init__(self, api_key: str, model: str):
-        self.client = genai.Client(api_key=api_key)
+        self.client = _make_client(api_key)
         self.model = model
 
     def embed(self, text: str) -> list[float]:
-        resp = self.client.models.embed_content(model=self.model, contents=text)
+        resp = _call(self.client.models.embed_content, model=self.model, contents=text)
         return list(resp.embeddings[0].values)

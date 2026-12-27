@@ -22,6 +22,28 @@ class UserOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ForgotPasswordIn(BaseModel):
+    email: EmailStr
+
+
+class ForgotPasswordOut(BaseModel):
+    email_enabled: bool
+
+
+class ResetPasswordIn(BaseModel):
+    token: str
+    password: str = Field(min_length=8)
+
+
+class ChangePasswordIn(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8)
+
+
+class DeleteAccountIn(BaseModel):
+    password: str
+
+
 class TokenOut(BaseModel):
     access_token: str
     token_type: str = "bearer"
@@ -95,6 +117,23 @@ class SummaryOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ExchangeOut(BaseModel):
+    question: str
+    answer: str
+
+
+class ReviewedAnswerOut(ExchangeOut):
+    followups: list[ExchangeOut]
+    improved: str
+    advice: str
+
+
+class AnswerReviewOut(BaseModel):
+    items: list[ReviewedAnswerOut]
+
+    model_config = {"from_attributes": True}
+
+
 class HistoryItemOut(BaseModel):
     id: str
     persona: str
@@ -104,3 +143,53 @@ class HistoryItemOut(BaseModel):
     company: str
     cv_filename: str
     score: int | None = None
+
+
+class DemoPersonaOut(BaseModel):
+    id: str
+    name: str
+    tag: str
+
+
+class DemoIntroOut(BaseModel):
+    persona: DemoPersonaOut
+    candidate: str
+    job_title: str
+    company: str
+    cv_text: str
+    offer_text: str
+    question: str
+    example_answer: str
+    question_count: int
+    max_answer_chars: int
+
+
+class DemoStartIn(BaseModel):
+    content: str
+
+
+class DemoAnswerIn(BaseModel):
+    content: str
+    answered: int
+
+
+class DemoQuestionOut(BaseModel):
+    content: str
+    is_followup: bool
+
+
+class DemoSummaryOut(BaseModel):
+    ai: bool
+    overall_comment: str
+    strengths: list[str]
+    improvements: list[str]
+    criteria: list[CriterionOut]
+    score: int | None
+
+
+class DemoStepOut(BaseModel):
+    id: str
+    answered: int
+    ai: bool
+    question: DemoQuestionOut | None
+    summary: DemoSummaryOut | None

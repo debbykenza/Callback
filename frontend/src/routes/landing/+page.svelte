@@ -8,16 +8,16 @@
 <div class="landing">
 	<!-- NAV -->
 	<div
+		class="nav"
 		style="display: flex; align-items: center; justify-content: space-between; max-width: 1180px; margin: 0 auto; padding: 28px 32px; gap: 24px; border-bottom: 1px solid var(--line);"
 	>
 		<div style="display: flex; align-items: center; gap: 10px;">
 			<span class="mono" style="color: var(--teal); font-size: 17px;">&gt;_</span>
 			<span style="font-size: 19px; font-weight: 700;">Callback</span>
 		</div>
-		<div style="display: flex; align-items: center; gap: 24px;">
-			<a href="#features" class="mono" style="font-size: 13px; color: var(--ink-soft);">Fonctionnalités</a>
-			<a href="#comment-ca-marche" class="mono" style="font-size: 13px; color: var(--ink-soft);">Comment ça marche</a>
-			<!-- TODO: remplacer par tes vraies routes une fois le systeme de compte en place -->
+		<div class="nav-links" style="display: flex; align-items: center; gap: 24px;">
+			<a href="#features" class="mono nav-section" style="font-size: 13px; color: var(--ink-soft);">Fonctionnalités</a>
+			<a href="#comment-ca-marche" class="mono nav-section" style="font-size: 13px; color: var(--ink-soft);">Comment ça marche</a>
 			<a href="/login" class="mono" style="font-size: 13px; color: var(--ink);">Se connecter</a>
 			<a
 				href="/signup"
@@ -66,11 +66,11 @@
 					Créer un compte gratuit
 				</a>
 				<a
-					href="/login"
+					href="/demo"
 					class="mono"
 					style="display: flex; align-items: center; gap: 9px; color: var(--ink); font-weight: 500; font-size: 14px; padding: 14px 22px; border-radius: 8px; border: 1px solid var(--line);"
 				>
-					Se connecter
+					Essayer sans compte
 				</a>
 			</div>
 			<p class="mono" style="font-size: 12.5px; color: var(--ink-soft); margin-top: 14px;">
@@ -111,7 +111,7 @@
 	<div id="features" style="max-width: 1180px; margin: 0 auto; padding: 20px 32px 110px;">
 		<span class="mono" style="font-size: 13px; color: var(--teal);">02</span>
 		<h2 style="font-size: 34px; margin: 14px 0 44px;">Ce que ça fait</h2>
-		<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px;">
+		<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 20px;">
 			<div style="background: var(--bg-raised); border: 1px solid var(--line); border-radius: 12px; padding: 28px;">
 				<span class="mono" style="font-size: 12px; color: var(--teal);">01</span>
 				<h3 style="font-size: 17px; margin: 12px 0 10px;">Questions adaptées à ton CV</h3>
@@ -189,7 +189,7 @@
 	<div style="max-width: 1180px; margin: 0 auto; padding: 20px 32px 90px;">
 		<span class="mono" style="font-size: 13px; color: var(--teal);">04</span>
 		<h2 style="font-size: 34px; margin: 14px 0 36px;">Quelques avantages</h2>
-		<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px;">
+		<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 22px;">
 			<div style="background: var(--bg-raised); border: 1px solid var(--line); border-radius: 10px; padding: 22px;">
 				<h3 style="font-size: 15px; margin-bottom: 10px;">100&nbsp;% gratuit</h3>
 				<p style="font-size: 14px; color: var(--ink-soft); line-height: 1.6;">
@@ -205,7 +205,9 @@
 			<div style="background: var(--bg-raised); border: 1px solid var(--line); border-radius: 10px; padding: 22px;">
 				<h3 style="font-size: 15px; margin-bottom: 10px;">Tes entretiens restent privés</h3>
 				<p style="font-size: 14px; color: var(--ink-soft); line-height: 1.6;">
-					CV, réponses et fiches ne sont visibles que par toi, depuis ton compte.
+					Les autres utilisateurs ne voient ni ton CV, ni tes réponses, ni tes fiches. Une IA les traite pour mener
+					l'entretien, et tu peux tout supprimer depuis ton compte.
+					<a href="/privacy">En savoir plus</a>
 				</p>
 			</div>
 		</div>
@@ -223,6 +225,11 @@
 				style="display: flex; align-items: center; gap: 9px; background: var(--amber); color: #241505; font-weight: 700; font-size: 15px; padding: 14px 24px; border-radius: 8px;"
 				>Créer un compte gratuit</a
 			>
+			<a
+				href="/demo"
+				style="display: flex; align-items: center; color: var(--ink); font-weight: 600; font-size: 15px; padding: 14px 24px; border-radius: 8px; border: 1px solid var(--line);"
+				>Essayer sans compte</a
+			>
 		</div>
 		<a href="/login" style="font-size: 14px; color: var(--ink-soft);"
 			>Déjà un compte&nbsp;? <span style="color: var(--teal); font-weight: 600;">Se connecter</span></a
@@ -235,6 +242,7 @@
 			<p style="font-size: 13px; color: var(--ink-soft);">Callback &mdash; coach d'entretien IA, gratuit.</p>
 			<div style="display: flex; gap: 20px;">
 				<a href="#features" style="font-size: 13px; color: var(--ink-soft);">Fonctionnalités</a>
+				<a href="/privacy" style="font-size: 13px; color: var(--ink-soft);">Confidentialité</a>
 				<a href="/login" style="font-size: 13px; color: var(--ink-soft);">Se connecter</a>
 			</div>
 		</div>
@@ -285,6 +293,32 @@
 	}
 	.landing p {
 		margin: 0;
+	}
+	.nav-links a {
+		white-space: nowrap;
+	}
+	@media (max-width: 780px) {
+		.nav {
+			padding: 18px 16px !important;
+			gap: 8px !important;
+		}
+		.nav-links {
+			gap: 12px !important;
+		}
+		.nav-links a {
+			font-size: 12px !important;
+		}
+		.nav-links a[href='/signup'] {
+			padding: 9px 12px !important;
+		}
+		.nav-section {
+			display: none;
+		}
+	}
+	@media (max-width: 400px) {
+		.nav > div:first-child .mono {
+			display: none;
+		}
 	}
 	.roadmap {
 		position: relative;

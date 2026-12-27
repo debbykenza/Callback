@@ -97,6 +97,7 @@ class InterviewSession(Base):
     job_offer: Mapped["JobOffer"] = relationship()
     messages: Mapped[list["Message"]] = relationship(back_populates="session", cascade="all, delete-orphan", order_by="Message.created_at")
     summary: Mapped["InterviewSummary | None"] = relationship(back_populates="session", cascade="all, delete-orphan", uselist=False)
+    answer_review: Mapped["AnswerReview | None"] = relationship(back_populates="session", cascade="all, delete-orphan", uselist=False)
 
 
 class Message(Base):
@@ -126,3 +127,35 @@ class InterviewSummary(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     session: Mapped["InterviewSession"] = relationship(back_populates="summary")
+
+
+class AnswerReview(Base):
+    """Versions ameliorees des reponses d'un entretien, generees a la premiere consultation.
+
+    Table a part, et non colonne de InterviewSummary : create_all cree les tables manquantes
+    mais n'ajoute pas de colonne a une base existante."""
+
+    __tablename__ = "answer_reviews"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    session_id: Mapped[str] = mapped_column(ForeignKey("interview_sessions.id"), unique=True)
+    # [{"question": ..., "answer": ..., "followups": [{"question", "answer"}], "improved": ..., "advice": ...}]
+    items: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    session: Mapped["InterviewSession"] = relationship(back_populates="answer_review")
+
+
+class DemoSession(Base):
+    """Demo sans compte (voir demo_service.py). Les reponses sont effacees avec la fiche, la ligne apres 24 h."""
+
+    __tablename__ = "demo_sessions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    visitor_hash: Mapped[str] = mapped_column(String, index=True)
+    used_ai: Mapped[bool] = mapped_column(Boolean, default=False)  # compte dans la limite du jour
+    ai_active: Mapped[bool] = mapped_column(Boolean, default=False)  # False des que l'IA tombe en panne
+    messages: Mapped[list] = mapped_column(JSON, default=list)
+    answered: Mapped[int] = mapped_column(Integer, default=0)
+    waiting_answer: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)

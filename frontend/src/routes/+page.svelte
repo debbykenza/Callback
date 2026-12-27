@@ -11,6 +11,11 @@
 	/** @type {File | null} */
 	let cvFile = null;
 	let submitting = false;
+	// Gardes si une etape suivante echoue, pour ne pas tout refaire au nouvel essai.
+	/** @type {{file: File, id: string} | null} */
+	let savedCv = null;
+	/** @type {{text: string, id: string} | null} */
+	let savedOffer = null;
 	/** @type {string | null} */
 	let error = null;
 
@@ -19,7 +24,7 @@
 			personas = await listPersonas();
 			if (personas.length) selectedPersona = personas[0].id;
 		} catch (e) {
-			error = "Impossible de contacter l'API (" + e.message + "). Verifie que le backend tourne.";
+			error = e.message;
 		}
 	});
 
@@ -36,9 +41,11 @@
 		submitting = true;
 		error = null;
 		try {
-			const cv = await uploadCv(cvFile);
-			const offer = await createOffer(offerText);
-			const session = await createSession(cv.id, offer.id, selectedPersona);
+			const file = cvFile;
+			const text = offerText;
+			if (savedCv?.file !== file) savedCv = { file, id: (await uploadCv(file)).id };
+			if (savedOffer?.text !== text) savedOffer = { text, id: (await createOffer(text)).id };
+			const session = await createSession(savedCv.id, savedOffer.id, selectedPersona);
 			goto(`/interview/${session.id}`);
 		} catch (e) {
 			error = e.message ?? "Une erreur s'est produite.";
