@@ -5,6 +5,7 @@ Utilise httpx directement (pas de dependance au SDK openai) pour rester leger.
 
 import httpx
 
+from app.interview_options import InterviewSettings, Language
 from app.llm import prompts
 from app.llm.base import (
     AnsweredQuestion,
@@ -13,6 +14,7 @@ from app.llm.base import (
     ImprovedAnswer,
     InterviewContext,
     LLMProvider,
+    MatchResult,
     OfferStructured,
     SummaryResult,
 )
@@ -63,6 +65,10 @@ class OpenAILLMProvider(LLMProvider):
             "required_skills": prompts.clean_list(data.get("required_skills")),
         }
 
+    def analyze_match(self, skills: list[str], cv_text: str, offer_text: str, job_title: str) -> MatchResult:
+        data = self._chat_json(prompts.MATCH, prompts.match_input(skills, cv_text, offer_text, job_title))
+        return prompts.parse_match(data, len(skills))
+
     def generate_question(
         self,
         persona_name: str,
@@ -79,10 +85,6 @@ class OpenAILLMProvider(LLMProvider):
         )
         return self._chat(system, user).strip()
 
-    def assess_specificity(self, answer: str, question: str = "") -> bool:
-        data = self._chat_json(prompts.ASSESS, prompts.assess_input(answer, question))
-        return bool(data.get("specific", True))
-
     def generate_followup(
         self,
         persona_name: str,
@@ -95,14 +97,32 @@ class OpenAILLMProvider(LLMProvider):
         system, user = prompts.followup_prompt(persona_name, skill, previous_question, answer, job_title, context)
         return self._chat(system, user).strip()
 
-    def generate_summary(self, transcript: list[dict], job_title: str, required_skills: list[str]) -> SummaryResult:
+    def follow_up_if_vague(
+        self,
+        persona_name: str,
+        skill: str,
+        previous_question: str,
+        answer: str,
+        job_title: str,
+        context: InterviewContext,
+    ) -> str:
+        system, user = prompts.vague_check_prompt(persona_name, skill, previous_question, answer, job_title, context)
+        return prompts.parse_vague_check(self._chat_json(system, user))
+
+    def generate_summary(
+        self,
+        transcript: list[dict],
+        job_title: str,
+        required_skills: list[str],
+        settings: InterviewSettings | None = None,
+    ) -> SummaryResult:
         transcript_text = "\n".join(f"{m['role']}: {m['content']}" for m in transcript)
         data = self._chat_json(
             "Tu es coach d'entretien. A partir du transcript fourni, renvoie un JSON avec les cles "
             '"overall_comment" (2-3 phrases), "strengths" (liste de 2-3 points forts precis), '
             '"improvements" (liste de 2-3 points a travailler precis), "criteria" (liste de 3 objets '
-            '{"label", "value"} avec value entre 0 et 100) et "score" (entier 0-100, moyenne ponderee).',
-            f"Poste : {job_title}\nCompetences attendues : {', '.join(required_skills)}\n\nTranscript :\n{transcript_text}",
+            f'{{"label", "value"}} avec value entre 0 et 100, et pour label exactement : {prompts.CRITERIA_LIST}) et "score" (entier 0-100, moyenne ponderee).',
+            f"{prompts.summary_note(settings)}Poste : {job_title}\nCompetences attendues : {', '.join(required_skills)}\n\nTranscript :\n{transcript_text}",
         )
         return {
             "overall_comment": data.get("overall_comment", ""),
@@ -113,9 +133,9 @@ class OpenAILLMProvider(LLMProvider):
         }
 
     def improve_answers(
-        self, questions: list[AnsweredQuestion], cv_text: str, job_title: str
+        self, questions: list[AnsweredQuestion], cv_text: str, job_title: str, language: Language = "fr"
     ) -> list[ImprovedAnswer]:
-        data = self._chat_json(prompts.IMPROVE, prompts.improve_input(questions, cv_text, job_title))
+        data = self._chat_json(prompts.improve_system(language), prompts.improve_input(questions, cv_text, job_title))
         return prompts.parse_improved(data, len(questions))
 
 

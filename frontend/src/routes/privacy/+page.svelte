@@ -50,8 +50,8 @@
 		<ul>
 			<li><strong>Ton compte</strong> : ton email, ton prénom si tu l'indiques et ton mot de passe, sous une forme chiffrée qui ne permet pas de le relire.</li>
 			<li><strong>Ton CV</strong> : son texte, le nom du fichier, et les compétences et expériences qui en sont tirées. Le PDF lui-même n'est pas conservé.</li>
-			<li><strong>Tes offres d'emploi</strong> : le texte que tu colles et ce qui en est tiré (poste, entreprise, compétences).</li>
-			<li><strong>Tes entretiens</strong> : les questions, tes réponses, la fiche récapitulative, les notes et les réponses améliorées. À l'oral, c'est la transcription qui est gardée, pas le son.</li>
+			<li><strong>Tes offres d'emploi</strong> : le texte que tu colles et ce qui en est tiré (poste, entreprise, compétences), et la comparaison avec ton CV si tu la demandes.</li>
+			<li><strong>Tes entretiens</strong> : les réglages choisis, les questions, tes réponses, la fiche récapitulative, les notes et les réponses améliorées. À l'oral, c'est la transcription qui est gardée, pas le son.</li>
 		</ul>
 		<p>
 			Ces données servent uniquement à faire fonctionner le service que tu demandes. Elles ne sont ni vendues, ni

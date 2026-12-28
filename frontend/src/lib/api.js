@@ -129,11 +129,21 @@ export async function createOffer(rawText) {
 	});
 }
 
-export async function createSession(cvId, jobOfferId, persona) {
+/** Compare un CV et une offre deja envoyes (redige par l'IA au premier appel, puis enregistre). */
+export async function matchCvOffer(cvId, jobOfferId) {
+	return request('/api/match', {
+		method: 'POST',
+		headers: authHeaders({ 'Content-Type': 'application/json' }),
+		body: JSON.stringify({ cv_id: cvId, job_offer_id: jobOfferId })
+	});
+}
+
+/** @param {string} cvId @param {string} jobOfferId @param {string} persona @param {import('./settings.js').InterviewSettings} settings */
+export async function createSession(cvId, jobOfferId, persona, settings) {
 	return request('/api/sessions', {
 		method: 'POST',
 		headers: authHeaders({ 'Content-Type': 'application/json' }),
-		body: JSON.stringify({ cv_id: cvId, job_offer_id: jobOfferId, persona })
+		body: JSON.stringify({ cv_id: cvId, job_offer_id: jobOfferId, persona, settings })
 	});
 }
 
@@ -164,6 +174,11 @@ export async function getAnswerReview(id) {
 
 export async function getSummaryPdf(id) {
 	return (await send(`/api/sessions/${id}/summary.pdf`, { headers: authHeaders() })).blob();
+}
+
+/** Statistiques du compte, entretiens en cours et conseils. */
+export async function getDashboard() {
+	return request('/api/dashboard', { headers: authHeaders() });
 }
 
 export async function listHistory() {

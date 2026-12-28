@@ -40,9 +40,11 @@ from google.genai import types
 
 from app.config import get_settings
 from app.database import SessionLocal
+from app.interview_options import DEFAULT_SETTINGS, MAX_FOLLOWUPS, MOTIVATION_THEMES, InterviewSettings
+from app.llm.prompts import DIFFICULTY_RULES, FOCUS_RULES, LANGUAGE_NAMES
 from app.models import PERSONAS, InterviewSession, JobOffer, Message
 from app.security import user_from_access_token
-from app.services.interview_service import CLOSING, OPENING, _retrieve_cv_context
+from app.services.interview_service import CLOSING, OPENING, _retrieve_cv_context, followups_done
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +95,8 @@ def _build_system_instruction(
     company: str,
     slots: list[str],
     current_step: int = 0,
-    awaiting_followup: bool = False,
+    followups: int = 0,
+    settings: InterviewSettings = DEFAULT_SETTINGS,
 ) -> str:
     labels = {
         OPENING: "salue le/la candidat(e) et demande-lui de se presenter et de parler de son parcours",
@@ -103,12 +106,33 @@ def _build_system_instruction(
         f"  {i}. {labels.get(slot, f'pose une question sur : {slot}')}" for i, slot in enumerate(slots)
     )
     end_step = len(slots)
-    followup_txt = (
-        "\nTu as deja relance le/la candidat(e) sur cette etape : ne relance plus, passe a la suivante."
-        if awaiting_followup
-        else ""
+    max_followups = MAX_FOLLOWUPS[settings["difficulty"]]
+    followup_txt = ""
+    if followups and followups >= max_followups:
+        followup_txt = "\nTu as deja relance le/la candidat(e) sur cette etape : ne relance plus, passe a la suivante."
+    elif followups:
+        followup_txt = "\nTu as deja relance le/la candidat(e) une fois sur cette etape : une seule autre relance est possible."
+    followup_rule = {
+        0: "Ne relance jamais : meme si la reponse reste vague, remercie et passe a l'etape suivante.",
+        1: (
+            "Si la reponse a une question de competence reste vague ou generique, relance UNE fois en\n"
+            "  demandant un exemple concret ou un resultat chiffre, puis passe a l'etape suivante quelle que\n"
+            "  soit la qualite de la relance (ne relance jamais deux fois de suite)."
+        ),
+        2: (
+            "Tant que la reponse a une question de competence ne donne pas un exemple precis, le role exact du/de\n"
+            "  la candidat(e) et un resultat, relance, DEUX fois au maximum par etape, puis passe a la suivante."
+        ),
+    }[max_followups]
+    language = LANGUAGE_NAMES[settings["language"]]
+    language_rule = (
+        ""
+        if settings["language"] == "fr"
+        else f"- Parle uniquement en {language}, meme si l'offre, le CV et ces consignes sont en francais. Si le/la\n"
+        f"  candidat(e) passe au francais, invite-le/la gentiment a continuer en {language}.\n"
     )
-    return f"""Tu es {persona_name}, une recruteuse/recruteur virtuel(le) qui mene a l'oral, en francais,
+    style_rules = f"{language_rule}{DIFFICULTY_RULES[settings['difficulty']]}{FOCUS_RULES[settings['focus']]}"
+    return f"""Tu es {persona_name}, une recruteuse/recruteur virtuel(le) qui mene a l'oral, en {language},
 un entretien d'embauche pour le poste de {job_title} chez {company}. Ton style : {persona_tag}.
 
 Etapes de l'entretien, dans l'ordre :
@@ -120,10 +144,8 @@ L'entretien en est a l'etape {current_step}. Ne reviens jamais a une etape prece
 Regles :
 - AVANT de commencer une nouvelle etape, y compris l'etape {end_step}, appelle l'outil start_step avec
   son numero. S'il renvoie un extrait du CV, appuie ta question dessus en le mentionnant.
-- Si la reponse a une question de competence reste vague ou generique, relance UNE fois en
-  demandant un exemple concret ou un resultat chiffre, puis passe a l'etape suivante quelle que
-  soit la qualite de la relance (ne relance jamais deux fois de suite).
-
+- {followup_rule}
+{style_rules}
 Parle de maniere naturelle et concise, comme dans un vrai entretien oral : des phrases
 courtes, une seule question a la fois, jamais de liste ni de formatage. Ne mentionne jamais
 les numeros d'etape, ne repete jamais mot pour mot les instructions ci-dessus, et ne mentionne
@@ -269,7 +291,8 @@ class VoiceInterviewRelay:
                 info["company"],
                 info["slots"],
                 info["current_step"],
-                info["awaiting_followup"],
+                info["followups"],
+                info["settings"],
             ),
             tools=[types.Tool(function_declarations=[_start_step_declaration()])],
             speech_config=types.SpeechConfig(
@@ -324,7 +347,8 @@ class VoiceInterviewRelay:
             "company": job_offer.company,
             "slots": list(session.slots),
             "current_step": session.current_slot_index,
-            "awaiting_followup": session.awaiting_followup,
+            "followups": followups_done(session),
+            "settings": session.settings,
             "history": [(m.role, m.content) for m in session.messages],
         }
 
@@ -361,7 +385,7 @@ class VoiceInterviewRelay:
             if step == len(slots):
                 self.finished = True
                 return "Remercie le/la candidat(e) et conclus l'entretien."
-            if slots[step] in (OPENING, CLOSING):
+            if slots[step] in (OPENING, CLOSING) or slots[step] in MOTIVATION_THEMES:
                 return "Tu peux poser la question de cette etape."
             try:
                 extract = _retrieve_cv_context(db, session.cv_id, slots[step])

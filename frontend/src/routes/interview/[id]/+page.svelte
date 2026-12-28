@@ -5,6 +5,7 @@
 	import { browser } from '$app/environment';
 	import { getSession, sendAnswer, endSession, listPersonas, API_BASE } from '$lib/api.js';
 	import { personaColor, personaInitial, personaHairStyle } from '$lib/personas.js';
+	import { settingsLabel } from '$lib/settings.js';
 	import { getToken } from '$lib/auth.js';
 	import { VoiceInterview, wsUrlFor } from '$lib/voice.js';
 	import PersonaFace from '$lib/components/PersonaFace.svelte';
@@ -251,6 +252,9 @@
 				<div>
 					<div class="text-sm font-semibold text-teal-900">{personaMeta?.name ?? session.persona}</div>
 					<div class="text-xs text-[#6d8783]">{personaMeta?.tag ?? ''}</div>
+					{#if settingsLabel(session.settings)}
+						<div class="mt-0.5 text-xs font-medium text-teal-700">{settingsLabel(session.settings)}</div>
+					{/if}
 				</div>
 			</div>
 			<div class="flex items-center gap-2">
@@ -383,7 +387,9 @@
 					? "Mode vocal actif — parle a l'oral, ou clique sur « Raccrocher » pour repasser a l'ecrit"
 					: isOver
 						? 'Entretien termine'
-						: 'Ecris ta reponse... (Entree pour envoyer, Maj+Entree pour un saut de ligne)'}
+						: session.settings.language === 'en'
+							? 'Réponds en anglais... (Entrée pour envoyer, Maj+Entrée pour un saut de ligne)'
+							: 'Ecris ta reponse... (Entree pour envoyer, Maj+Entree pour un saut de ligne)'}
 				class="flex-1 resize-none rounded-xl border border-[#e2ede9] bg-white p-3 text-sm focus:border-teal-600 focus:outline-none disabled:bg-[#f5f9f8]"
 			></textarea>
 			<button

@@ -11,6 +11,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import CondPageBreak, Flowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from app.interview_options import settings_label
 from app.models import PERSONAS, InterviewSession
 from app.services.answer_review_service import pair_questions
 
@@ -83,7 +84,7 @@ def build_summary_pdf(session: InterviewSession) -> bytes:
     summary, offer = session.summary, session.job_offer
     persona = PERSONAS.get(session.persona, {}).get("name", session.persona)
     details = " · ".join(
-        _text(part) for part in (offer.company, f"avec {persona}", session.started_at.strftime("%d/%m/%Y")) if part
+        _text(part) for part in (offer.company, f"avec {persona}", session.started_at.strftime("%d/%m/%Y"), settings_label(session.settings)) if part
     )
     story = [
         _table(

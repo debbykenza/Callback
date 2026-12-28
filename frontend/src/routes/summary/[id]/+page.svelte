@@ -5,6 +5,7 @@
 	import { getAnswerReview, getSession, getSummary, getSummaryPdf, listHistory, listPersonas, retrySession } from '$lib/api.js';
 	import { auth } from '$lib/auth.js';
 	import { personaColor, personaInitial } from '$lib/personas.js';
+	import { settingsLabel } from '$lib/settings.js';
 	import ScoreBadge from '$lib/components/ScoreBadge.svelte';
 	import ScoreBar from '$lib/components/ScoreBar.svelte';
 
@@ -54,6 +55,7 @@
 					.find(
 						(h) => h.score != null && h.job_title === historyItem?.job_title && h.company === historyItem?.company
 					)?.score ?? null;
+			if ($page.url.searchParams.get('tab') === 'answers') openAnswers();
 		} catch (e) {
 			error = e.message;
 		}
@@ -144,7 +146,7 @@
 			<div class="min-w-0 flex-1">
 				<h1 class="font-display text-2xl font-bold text-teal-900">Fiche recapitulative</h1>
 				<div class="mt-1 text-[13.5px] text-[#6d8783]">
-					{historyItem?.job_title ?? ''} · avec {personaMeta?.name ?? session.persona}
+					{historyItem?.job_title ?? ''} · avec {personaMeta?.name ?? session.persona}{settingsLabel(session.settings) ? ` · ${settingsLabel(session.settings)}` : ''}
 				</div>
 				<div class="mt-2 flex flex-wrap items-center gap-2 text-[13px] text-[#5b7d78]">
 					<ScoreBadge score={summary.score} />

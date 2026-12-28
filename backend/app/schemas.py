@@ -1,6 +1,9 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field
+
+from app.interview_options import Difficulty, Duration, Focus, Language
 
 
 class UserCreate(BaseModel):
@@ -72,10 +75,44 @@ class JobOfferOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class MatchIn(BaseModel):
+    cv_id: str
+    job_offer_id: str
+
+
+class SkillMatchOut(BaseModel):
+    skill: str
+    status: Literal["covered", "partial", "missing"]
+    evidence: str
+    advice: str
+
+
+class LikelyQuestionOut(BaseModel):
+    question: str
+    advice: str
+
+
+class MatchOut(BaseModel):
+    skills: list[SkillMatchOut]
+    questions: list[LikelyQuestionOut]
+
+    model_config = {"from_attributes": True}
+
+
+class SettingsModel(BaseModel):
+    """Memes valeurs par defaut que DEFAULT_SETTINGS (app/interview_options.py)."""
+
+    duration: Duration = "standard"
+    difficulty: Difficulty = "standard"
+    focus: Focus = "mixed"
+    language: Language = "fr"
+
+
 class SessionCreateIn(BaseModel):
     cv_id: str
     job_offer_id: str
     persona: str
+    settings: SettingsModel = SettingsModel()
 
 
 class MessageOut(BaseModel):
@@ -93,6 +130,7 @@ class SessionOut(BaseModel):
     status: str
     cv_id: str
     job_offer_id: str
+    settings: SettingsModel
     messages: list[MessageOut]
 
     model_config = {"from_attributes": True}
@@ -142,7 +180,45 @@ class HistoryItemOut(BaseModel):
     job_title: str
     company: str
     cv_filename: str
+    settings: SettingsModel
     score: int | None = None
+
+
+class DashboardSessionOut(BaseModel):
+    id: str
+    persona: str
+    job_title: str
+    company: str
+    started_at: datetime
+
+
+class DashboardResultOut(DashboardSessionOut):
+    finished_at: datetime
+    score: int
+
+
+class DashboardInProgressOut(DashboardSessionOut):
+    step: int
+    steps: int
+    ready_to_end: bool
+
+
+class DashboardCriterionOut(BaseModel):
+    label: str
+    average: int
+    count: int
+
+
+class DashboardOut(BaseModel):
+    finished_count: int
+    average_score: int | None
+    best_score: int | None
+    results: list[DashboardResultOut]
+    criteria: list[DashboardCriterionOut]
+    criteria_summaries: int
+    advice: list[str]
+    in_progress_count: int
+    in_progress: list[DashboardInProgressOut]
 
 
 class DemoPersonaOut(BaseModel):

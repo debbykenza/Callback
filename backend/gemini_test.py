@@ -39,6 +39,7 @@ class FakeGemini(BaseHTTPRequestHandler):
                         "skills": ["React"], "experiences": ["Projet React", "Stage FastAPI"],
                         "title": "Dev", "company": "Niji", "seniority": "Junior",
                         "required_skills": ["React", "FastAPI"], "specific": False,
+                        "followup": "Relance du faux Gemini ?",
                         "overall_comment": "Bien.", "strengths": ["a"], "improvements": ["b"],
                         "criteria": [{"label": "Clarte", "value": 70}], "score": 70,
                     }

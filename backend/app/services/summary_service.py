@@ -16,7 +16,7 @@ def generate_summary(db: Session, session: InterviewSession) -> InterviewSummary
     ]
 
     llm = get_llm_provider()
-    result = llm.generate_summary(transcript, job_offer.title, job_offer.required_skills)
+    result = llm.generate_summary(transcript, job_offer.title, job_offer.required_skills, session.settings)
 
     summary = InterviewSummary(
         session_id=session.id,

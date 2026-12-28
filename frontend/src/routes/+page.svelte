@@ -1,8 +1,11 @@
 <script>
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { listPersonas, uploadCv, createOffer, createSession } from '$lib/api.js';
+	import { listPersonas, uploadCv, createOffer, createSession, matchCvOffer } from '$lib/api.js';
+	import { DEFAULT_SETTINGS, settingOption } from '$lib/settings.js';
+	import MatchReport from '$lib/components/MatchReport.svelte';
 	import PersonaCard from '$lib/components/PersonaCard.svelte';
+	import SettingsPicker from '$lib/components/SettingsPicker.svelte';
 
 	/** @type {{id: string, name: string, tag: string}[]} */
 	let personas = [];
@@ -11,6 +14,15 @@
 	/** @type {File | null} */
 	let cvFile = null;
 	let submitting = false;
+	let settings = { ...DEFAULT_SETTINGS };
+
+	let analyzing = false;
+	/** Analyse affichee, avec le CV et l'offre dont elle parle. @type {{file: File, text: string, result: any} | null} */
+	let analysis = null;
+	/** @type {HTMLElement} */
+	let analysisEl;
+	/** @type {HTMLElement} */
+	let errorEl;
 	// Gardes si une etape suivante echoue, pour ne pas tout refaire au nouvel essai.
 	/** @type {{file: File, id: string} | null} */
 	let savedCv = null;
@@ -34,22 +46,55 @@
 		cvFile = target.files?.[0] ?? null;
 	}
 
-	$: canSubmit = !!cvFile && offerText.trim().length > 20 && !!selectedPersona && !submitting;
+	$: hasDocuments = !!cvFile && offerText.trim().length > 20;
+	$: busy = submitting || analyzing;
+	$: canSubmit = hasDocuments && !!selectedPersona && !busy;
+	// Une analyse ne reste affichee que pour le CV et l'offre en cours.
+	$: match = analysis && analysis.file === cvFile && analysis.text === offerText ? analysis.result : null;
+
+	/** Envoie le CV et l'offre, sauf s'ils l'ont deja ete. @param {File} file @param {string} text */
+	async function saveDocuments(file, text) {
+		if (savedCv?.file !== file) savedCv = { file, id: (await uploadCv(file)).id };
+		if (savedOffer?.text !== text) savedOffer = { text, id: (await createOffer(text)).id };
+		return { cvId: savedCv.id, offerId: savedOffer.id };
+	}
+
+	/** @param {any} e */
+	async function showError(e) {
+		error = e.message ?? "Une erreur s'est produite.";
+		await tick();
+		errorEl?.scrollIntoView({ block: 'center' });
+	}
+
+	async function analyze() {
+		if (!hasDocuments || busy || !cvFile) return;
+		analyzing = true;
+		error = null;
+		const file = cvFile;
+		const text = offerText;
+		try {
+			const { cvId, offerId } = await saveDocuments(file, text);
+			analysis = { file, text, result: await matchCvOffer(cvId, offerId) };
+			await tick();
+			analysisEl?.scrollIntoView({ block: 'nearest' });
+		} catch (e) {
+			showError(e);
+		} finally {
+			analyzing = false;
+		}
+	}
 
 	async function start() {
 		if (!canSubmit || !cvFile) return;
 		submitting = true;
 		error = null;
 		try {
-			const file = cvFile;
-			const text = offerText;
-			if (savedCv?.file !== file) savedCv = { file, id: (await uploadCv(file)).id };
-			if (savedOffer?.text !== text) savedOffer = { text, id: (await createOffer(text)).id };
-			const session = await createSession(savedCv.id, savedOffer.id, selectedPersona);
+			const { cvId, offerId } = await saveDocuments(cvFile, offerText);
+			const session = await createSession(cvId, offerId, selectedPersona, settings);
 			goto(`/interview/${session.id}`);
 		} catch (e) {
-			error = e.message ?? "Une erreur s'est produite.";
 			submitting = false;
+			showError(e);
 		}
 	}
 </script>
@@ -57,15 +102,15 @@
 <div class="mx-auto max-w-5xl px-6 py-10 sm:px-10">
 	<div class="mb-8">
 		<h1 class="font-display text-3xl font-bold tracking-tight text-teal-900">
-			Prepare ton prochain entretien
+			Prépare ton prochain entretien
 		</h1>
 		<p class="mt-2 text-[15px] text-[#55716d]">
-			Colle l'offre, ajoute ton CV, choisis ton recruteur virtuel — l'entretien s'adapte a toi.
+			Colle l'offre, ajoute ton CV, choisis ton recruteur virtuel — l'entretien s'adapte à toi.
 		</p>
 	</div>
 
 	{#if error}
-		<div class="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+		<div bind:this={errorEl} role="alert" class="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
 			{error}
 		</div>
 	{/if}
@@ -80,7 +125,7 @@
 			</div>
 			<textarea
 				bind:value={offerText}
-				placeholder="Colle ici le contenu de l'offre : intitule, entreprise, stack demandee, missions..."
+				placeholder="Colle ici le contenu de l'offre : intitulé, entreprise, compétences demandées, missions..."
 				class="min-h-[190px] w-full resize-y rounded-xl border border-[#e2ede9] bg-[#fafefe] p-3.5 text-sm leading-relaxed text-ink placeholder:text-[#93a5a2] focus:border-teal-600 focus:outline-none"
 			></textarea>
 		</div>
@@ -106,7 +151,7 @@
 							</svg>
 						</button>
 					</div>
-					<span class="text-[12.5px] text-[#6d8783]">CV pret a etre utilise pendant l'entretien</span>
+					<span class="text-[12.5px] text-[#6d8783]">CV prêt à être utilisé pendant l'entretien</span>
 				</div>
 			{:else}
 				<label class="flex flex-1 cursor-pointer flex-col items-center justify-center gap-2.5 rounded-xl border-[1.5px] border-dashed border-[#b7d4cf] bg-[#fafefe] px-3.5 py-7">
@@ -121,6 +166,34 @@
 		</div>
 	</div>
 
+	<section bind:this={analysisEl} class="mb-8 rounded-2xl border border-[#dde9e7] bg-white p-5 sm:p-6">
+		<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+			<div class="min-w-0 flex-1 basis-72">
+				<h2 class="font-display text-[17px] font-bold text-teal-900">Ton CV face à l'offre</h2>
+				<p class="mt-1 text-[13.5px] text-[#55716d]">
+					{match
+						? "Vérifie que tout est exact : l'analyse ne s'appuie que sur le texte de ton CV."
+						: 'Avant de commencer, regarde ce que ton CV montre déjà, ce qui manque et les questions à préparer.'}
+				</p>
+			</div>
+			{#if !match}
+				<button
+					type="button"
+					on:click={analyze}
+					disabled={!hasDocuments || busy}
+					class="shrink-0 rounded-xl border border-teal-600 bg-white px-5 py-2.5 text-[14px] font-semibold text-teal-700 disabled:cursor-not-allowed disabled:opacity-40"
+				>
+					{analyzing ? 'Analyse en cours...' : 'Analyser mon CV'}
+				</button>
+			{/if}
+		</div>
+		{#if match}
+			<div class="mt-5 border-t border-[#e2ede9] pt-5">
+				<MatchReport {match} />
+			</div>
+		{/if}
+	</section>
+
 	<div class="mb-7">
 		<div class="mb-1 text-sm font-semibold text-teal-900">Choisis ton recruteur virtuel</div>
 		<p class="mb-3.5 text-[13px] text-[#6d8783]">La voix et le style d'entretien changent selon la persona choisie.</p>
@@ -131,12 +204,20 @@
 		</div>
 	</div>
 
-	<div class="flex items-center justify-between border-t border-[#e2ede9] pt-3">
+	<div class="mb-7">
+		<h2 class="mb-1 text-sm font-semibold text-teal-900">Règle ton entretien</h2>
+		<p class="mb-3.5 text-[13px] text-[#6d8783]">
+			Ces réglages valent à l'écrit comme à l'oral, et sont gardés si tu retentes l'entretien.
+		</p>
+		<SettingsPicker bind:settings />
+	</div>
+
+	<div class="flex flex-wrap items-center justify-between gap-3 border-t border-[#e2ede9] pt-3">
 		<div class="flex items-center gap-2 text-[13px] text-[#6d8783]">
 			<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
 				<circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
 			</svg>
-			Durée estimee : 15–20 minutes
+			{settingOption('duration', settings.duration)?.hint}
 		</div>
 		<button
 			type="button"
@@ -144,7 +225,7 @@
 			on:click={start}
 			class="flex items-center gap-2 rounded-xl bg-teal-900 px-6 py-3 text-[14.5px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
 		>
-			{submitting ? 'Preparation en cours...' : "Commencer l'entretien"}
+			{submitting ? 'Préparation en cours...' : "Commencer l'entretien"}
 			{#if !submitting}
 				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 					<path d="M5 12h14M13 6l6 6-6 6" />

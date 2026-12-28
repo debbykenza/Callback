@@ -27,6 +27,7 @@ def list_history(db: Session = Depends(get_db), current_user: User = Depends(get
             job_title=s.job_offer.title,
             company=s.job_offer.company,
             cv_filename=s.cv.filename,
+            settings=s.settings,
             score=s.summary.score if s.summary else None,
         )
         for s in sessions

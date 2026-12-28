@@ -9,6 +9,12 @@ reponses generees par un modele.
 import hashlib
 import re
 
+from app.interview_options import (
+    DEFAULT_SETTINGS,
+    THEME_QUESTIONS,
+    InterviewSettings,
+    Language,
+)
 from app.llm.base import (
     AnsweredQuestion,
     CVStructured,
@@ -16,9 +22,12 @@ from app.llm.base import (
     ImprovedAnswer,
     InterviewContext,
     LLMProvider,
+    MatchResult,
+    SkillMatch,
     OfferStructured,
     SummaryResult,
 )
+from app.llm.prompts import SUMMARY_CRITERIA
 from app.llm.text_match import (
     find_skills,
     is_known_skill,
@@ -33,6 +42,11 @@ MAX_REQUIRED = 6
 MAX_EXPERIENCES = 12
 _BULLET = re.compile(r"^\s*[-•*–·]\s*(.+)$")
 _MISSION_HEADING = re.compile(r"\b(missions?|responsabilites?|activites|role|taches)\b", re.IGNORECASE)
+# Ajoute aux questions selon la difficulte : le mock ne sait pas en ecrire de plus dures.
+_DIFFICULTY_HINTS = {
+    "fr": {"easy": " Un exemple simple suffit.", "hard": " Sois précis sur tes choix et leurs limites."},
+    "en": {"easy": " A simple example is enough.", "hard": " Be precise about your choices and their limits."},
+}
 _CONTACT = re.compile(r"@|https?://|www\.|(?:\d[ .]?){9,}")
 
 
@@ -101,6 +115,41 @@ class MockLLMProvider(LLMProvider):
             "required_skills": required,
         }
 
+    def analyze_match(self, skills: list[str], cv_text: str, offer_text: str, job_title: str) -> MatchResult:
+        sentences = _find_experiences(cv_text)
+        results: list[SkillMatch] = []
+        questions = []
+        order = {"missing": 0, "partial": 1, "covered": 2}
+        for skill in skills:
+            proof = next((s for s in sentences if mentions(s, skill) and not looks_like_list(s)), "")
+            if proof:
+                results.append({
+                    "status": "covered", "evidence": shorten(proof),
+                    "advice": "Prépare cet exemple : le contexte, ce que tu as fait, et un résultat chiffré.",
+                })
+                expects = "Un exemple vécu, avec ton rôle exact et le résultat obtenu."
+            elif mentions(cv_text, skill):
+                results.append({
+                    "status": "partial", "evidence": "",
+                    "advice": "Ton CV la cite sans la détailler : prépare une expérience précise qui la montre.",
+                })
+                expects = "Une expérience concrète, car ton CV cite cette compétence sans la détailler."
+            else:
+                results.append({
+                    "status": "missing", "evidence": "",
+                    "advice": "Dis-le simplement, puis cite l'expérience la plus proche et comment tu te formerais.",
+                })
+                expects = "Une réponse honnête sur ce manque, et ce que tu ferais pour le combler."
+            question = self._skill_question(skill, proof, {"offer_text": offer_text, "cv_text": cv_text}, [], "")
+            questions.append((order[results[-1]["status"]], {"question": question, "advice": expects}))
+        # Les manques d'abord : c'est la-dessus qu'un recruteur insiste.
+        questions.sort(key=lambda item: item[0])
+        motivation = {
+            "question": f"Qu'est-ce qui t'attire dans le poste {self._job_label(job_title)} ?",
+            "advice": "Un lien précis entre l'offre et ton projet, plutôt qu'un compliment général.",
+        }
+        return {"skills": results, "questions": [*(q for _, q in questions[:4]), motivation]}
+
     def generate_question(
         self,
         persona_name: str,
@@ -112,6 +161,13 @@ class MockLLMProvider(LLMProvider):
         is_closing: bool,
         context: InterviewContext,
     ) -> str:
+        settings = context.get("settings") or DEFAULT_SETTINGS
+        language = settings["language"]
+        hint = "" if is_opening or is_closing else _DIFFICULTY_HINTS[language].get(settings["difficulty"], "")
+        if not is_opening and not is_closing and skill in THEME_QUESTIONS:
+            return THEME_QUESTIONS[skill][language == "en"] + hint
+        if language == "en":
+            return self._english_question(persona_name, skill, job_title, is_opening, is_closing, context) + hint
         answers = [m["content"] for m in context["history"] if m["role"] == "user"]
         asked = " ".join(m["content"] for m in context["history"] if m["role"] == "assistant")
         job = self._job_label(job_title)
@@ -123,12 +179,35 @@ class MockLLMProvider(LLMProvider):
         if is_closing:
             return self._closing_question(job, context, asked)
 
+        return self._skill_question(skill, cv_context, context, answers, asked) + hint
+
+    def _english_question(
+        self, persona_name: str, skill: str, job_title: str, is_opening: bool, is_closing: bool, context: InterviewContext
+    ) -> str:
+        job = self._job_label(job_title).replace("« ", "“").replace(" »", "”")
+        if is_opening:
+            return (
+                f"Hello, thank you for your time. I'm {persona_name}. Could you introduce yourself and tell me "
+                f"what in your background brings you to the {job} position?"
+            )
+        if is_closing:
+            where = f" at {context['company']}" if context["company"] else ""
+            return f"One last question: what attracts you most to the {job} position{where}?"
+        topic = skill if is_known_skill(skill) else f"“{skill}”"
+        if mentions(context["cv_text"], skill):
+            return f"This job requires {topic}, and your CV mentions it. Which experience shows it best, and what exactly did you do?"
+        return (
+            f"This job requires {topic}, and I can't find it in your CV. What similar experience do you have, "
+            "and how would you get up to speed?"
+        )
+
+    def _skill_question(self, skill: str, cv_context: str, context: dict, answers: list[str], asked: str) -> str:
         # Le candidat en a deja parle : on rebondit sur ses mots plutot que de repartir de zero.
         said = self._already_said(skill, answers, asked)
         if said:
             return (
-                f"Tout a l'heure, tu disais « {shorten(said)} ». Sur {self._topic(skill)}, quelle a ete "
-                "la principale difficulte, et comment l'as-tu resolue ?"
+                f"Tout à l'heure, tu disais « {shorten(said)} ». Sur {self._topic(skill)}, quelle a été "
+                "la principale difficulté, et comment l'as-tu résolue ?"
             )
 
         if not is_known_skill(skill) and len(skill.split()) > 3:
@@ -136,28 +215,28 @@ class MockLLMProvider(LLMProvider):
             if cv_context:
                 return (
                     f"{question} Ton CV indique « {shorten(cv_context)} » : qu'est-ce que cette "
-                    "experience t'a appris d'utile pour cette mission ?"
+                    "expérience t'a appris d'utile pour cette mission ?"
                 )
             if "quelque chose de comparable" not in asked:
-                return f"{question} Raconte-moi une situation ou tu as fait quelque chose de comparable."
-            return f"{question} Comment t'y prendrais-tu concretement pendant tes premieres semaines ?"
+                return f"{question} Raconte-moi une situation où tu as fait quelque chose de comparable."
+            return f"{question} Comment t'y prendrais-tu concrètement pendant tes premières semaines ?"
 
         mission = self._offer_sentence(skill, context["offer_text"])
         topic = self._topic(skill)
-        need = f"L'offre precise « {shorten(mission)} »." if mission else f"Ce poste demande {topic}."
+        need = f"L'offre précise « {shorten(mission)} »." if mission else f"Ce poste demande {topic}."
         if cv_context and mentions(cv_context, skill) and not looks_like_list(cv_context):
             return (
-                f"{need} Dans ton CV, je lis « {shorten(cv_context)} » : quel etait ton role exact, "
-                f"et qu'as-tu fait precisement en lien avec {topic} ?"
+                f"{need} Dans ton CV, je lis « {shorten(cv_context)} » : quel était ton rôle exact, "
+                f"et qu'as-tu fait précisément en lien avec {topic} ?"
             )
         if mentions(context["cv_text"], skill):
             return (
-                f"{need} Tu cites {topic} dans ton CV, sans detailler : quelle experience "
-                "l'illustre le mieux, et qu'y as-tu fait concretement ?"
+                f"{need} Tu cites {topic} dans ton CV, sans détailler : quelle expérience "
+                "l'illustre le mieux, et qu'y as-tu fait concrètement ?"
             )
         return (
-            f"{need} Je ne vois pas {topic} dans ton CV : quelle experience proche peux-tu mobiliser, "
-            "et comment t'y prendrais-tu pour etre a l'aise rapidement ?"
+            f"{need} Je ne vois pas {topic} dans ton CV : quelle expérience proche peux-tu mobiliser, "
+            "et comment t'y prendrais-tu pour être à l'aise rapidement ?"
         )
 
     @staticmethod
@@ -212,7 +291,10 @@ class MockLLMProvider(LLMProvider):
     def assess_specificity(self, answer: str, question: str = "") -> bool:
         words = answer.strip().split()
         has_digit = any(ch.isdigit() for ch in answer)
-        has_marker = any(m in strip_accents(answer).lower() for m in ["j'ai", "j’ai", "nous avons", "nous avions", "resultat"])
+        has_marker = any(
+            m in f" {strip_accents(answer).lower()}"
+            for m in ["j'ai", "j’ai", "nous avons", "nous avions", "resultat", " i ", " we ", "result"]
+        )
         return len(words) >= 22 or (has_digit and has_marker)
 
     def generate_followup(
@@ -224,6 +306,15 @@ class MockLLMProvider(LLMProvider):
         job_title: str,
         context: InterviewContext,
     ) -> str:
+        settings = context.get("settings") or DEFAULT_SETTINGS
+        # Deuxieme relance (niveau difficile) : la premiere demandait deja un exemple.
+        again = "exemple plus concret" in previous_question or "more specific example" in previous_question
+        if settings["language"] == "en":
+            if again:
+                return "Thank you. One thing is still missing: what was the result, and how did you measure it?"
+            return "Could you give a more specific example: the context, what you did yourself, and the result?"
+        if again:
+            return "Merci. Il me manque encore un point : quel a été le résultat, et comment l'as-tu mesuré ?"
         quoted = f"Tu me dis « {shorten(answer.strip().rstrip('.'), 90)} ». " if answer.strip() else ""
         missing = "ton role exact" if any(ch.isdigit() for ch in answer) else "un resultat ou un chiffre a l'appui"
         return (
@@ -231,7 +322,26 @@ class MockLLMProvider(LLMProvider):
             f"le contexte, ce que tu as fait, et {missing} ?"
         )
 
-    def generate_summary(self, transcript: list[dict], job_title: str, required_skills: list[str]) -> SummaryResult:
+    def follow_up_if_vague(
+        self,
+        persona_name: str,
+        skill: str,
+        previous_question: str,
+        answer: str,
+        job_title: str,
+        context: InterviewContext,
+    ) -> str:
+        if self.assess_specificity(answer, previous_question):
+            return ""
+        return self.generate_followup(persona_name, skill, previous_question, answer, job_title, context)
+
+    def generate_summary(
+        self,
+        transcript: list[dict],
+        job_title: str,
+        required_skills: list[str],
+        settings: InterviewSettings | None = None,
+    ) -> SummaryResult:
         user_answers = [m for m in transcript if m["role"] == "user"]
         followups_asked = sum(1 for m in transcript if m["role"] == "assistant" and m.get("is_followup"))
         avg_len = (sum(len(a["content"].split()) for a in user_answers) / len(user_answers)) if user_answers else 0
@@ -264,20 +374,20 @@ class MockLLMProvider(LLMProvider):
             "strengths": strengths,
             "improvements": improvements,
             "criteria": [
-                {"label": "Clarte technique", "value": clarity},
-                {"label": "Structure des reponses", "value": structure},
-                {"label": "Gestion des relances", "value": followup_handling},
+                {"label": SUMMARY_CRITERIA[0], "value": clarity},
+                {"label": SUMMARY_CRITERIA[1], "value": structure},
+                {"label": SUMMARY_CRITERIA[2], "value": followup_handling},
             ],
             "score": score,
         }
 
     def improve_answers(
-        self, questions: list[AnsweredQuestion], cv_text: str, job_title: str
+        self, questions: list[AnsweredQuestion], cv_text: str, job_title: str, language: Language = "fr"
     ) -> list[ImprovedAnswer]:
-        return [self._improve(q) for q in questions]
+        return [self._improve(q, language) for q in questions]
 
     @staticmethod
-    def _improve(question: AnsweredQuestion) -> ImprovedAnswer:
+    def _improve(question: AnsweredQuestion, language: Language) -> ImprovedAnswer:
         """Sans modele, on ne sait pas reformuler : on reprend les mots du candidat et on
         marque entre crochets ce qu'il lui reste a dire."""
         parts = [question["answer"], *(f["answer"] for f in question["followups"])]
@@ -285,10 +395,16 @@ class MockLLMProvider(LLMProvider):
         plain = strip_accents(said).lower()
         missing = []
         if len(said.split()) < 22:
-            missing.append("Le contexte : [où, quand et avec qui].")
-            missing.append("Mon rôle : [ce que tu as fait, toi].")
+            missing.append(
+                "The context: [where, when and with whom]." if language == "en" else "Le contexte : [où, quand et avec qui]."
+            )
+            missing.append("My role: [what you did yourself]." if language == "en" else "Mon rôle : [ce que tu as fait, toi].")
         if not any(ch.isdigit() for ch in said) and "resultat" not in plain:
-            missing.append("Le résultat : [un chiffre ou un effet que tu peux prouver].")
+            missing.append(
+                "The result: [a figure or an effect you can prove]."
+                if language == "en"
+                else "Le résultat : [un chiffre ou un effet que tu peux prouver]."
+            )
         return {
             "improved": " ".join([said, *missing]),
             "advice": (

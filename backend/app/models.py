@@ -1,10 +1,11 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.interview_options import DEFAULT_SETTINGS, InterviewSettings
 
 
 def _uuid() -> str:
@@ -98,6 +99,41 @@ class InterviewSession(Base):
     messages: Mapped[list["Message"]] = relationship(back_populates="session", cascade="all, delete-orphan", order_by="Message.created_at")
     summary: Mapped["InterviewSummary | None"] = relationship(back_populates="session", cascade="all, delete-orphan", uselist=False)
     answer_review: Mapped["AnswerReview | None"] = relationship(back_populates="session", cascade="all, delete-orphan", uselist=False)
+    settings_row: Mapped["SessionSettings | None"] = relationship(cascade="all, delete-orphan", uselist=False)
+
+    @property
+    def settings(self) -> InterviewSettings:
+        row = self.settings_row
+        return {key: getattr(row, key) for key in DEFAULT_SETTINGS} if row else {**DEFAULT_SETTINGS}
+
+
+class SessionSettings(Base):
+    """Reglages d'un entretien. Table a part : create_all n'ajoute pas de colonne a une base
+    existante. Un entretien plus ancien n'a pas de ligne ici et suit DEFAULT_SETTINGS."""
+
+    __tablename__ = "session_settings"
+
+    session_id: Mapped[str] = mapped_column(ForeignKey("interview_sessions.id"), primary_key=True)
+    duration: Mapped[str] = mapped_column(String)
+    difficulty: Mapped[str] = mapped_column(String)
+    focus: Mapped[str] = mapped_column(String)
+    language: Mapped[str] = mapped_column(String)
+
+
+class CVOfferMatch(Base):
+    """Comparaison d'un CV et d'une offre, calculee une fois puis reutilisee."""
+
+    __tablename__ = "cv_offer_matches"
+    __table_args__ = (UniqueConstraint("cv_id", "job_offer_id"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    cv_id: Mapped[str] = mapped_column(ForeignKey("cvs.id"))
+    job_offer_id: Mapped[str] = mapped_column(ForeignKey("job_offers.id"))
+    # [{"skill": ..., "status": "covered" | "partial" | "missing", "evidence": ..., "advice": ...}]
+    skills: Mapped[list] = mapped_column(JSON, default=list)
+    # [{"question": ..., "advice": ...}]
+    questions: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
 class Message(Base):

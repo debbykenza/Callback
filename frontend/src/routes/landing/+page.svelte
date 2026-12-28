@@ -240,8 +240,9 @@
 	<div style="border-top: 1px solid var(--line); padding: 24px 32px;">
 		<div style="max-width: 1180px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
 			<p style="font-size: 13px; color: var(--ink-soft);">Callback &mdash; coach d'entretien IA, gratuit.</p>
-			<div style="display: flex; gap: 20px;">
+			<div style="display: flex; flex-wrap: wrap; gap: 12px 20px;">
 				<a href="#features" style="font-size: 13px; color: var(--ink-soft);">Fonctionnalités</a>
+				<a href="/about" style="font-size: 13px; color: var(--ink-soft);">À propos</a>
 				<a href="/privacy" style="font-size: 13px; color: var(--ink-soft);">Confidentialité</a>
 				<a href="/login" style="font-size: 13px; color: var(--ink-soft);">Se connecter</a>
 			</div>

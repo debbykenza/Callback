@@ -21,6 +21,8 @@ _BRACKETS = re.compile(r"\[[^\]]*\]")
 _NUMBER_WORDS = {
     "deux": "2", "trois": "3", "quatre": "4", "cinq": "5", "six": "6", "sept": "7", "huit": "8",
     "neuf": "9", "dix": "10", "onze": "11", "douze": "12", "quinze": "15", "vingt": "20",
+    "two": "2", "three": "3", "four": "4", "five": "5", "seven": "7", "eight": "8", "nine": "9",
+    "ten": "10", "eleven": "11", "twelve": "12", "fifteen": "15", "twenty": "20",
 }
 
 
@@ -83,7 +85,7 @@ def get_or_create_review(db: Session, session: InterviewSession) -> AnswerReview
     items = []
     for start in range(0, len(questions), BATCH_SIZE):
         batch = questions[start : start + BATCH_SIZE]
-        for question, result in zip(batch, llm.improve_answers(batch, cv_text, job_title)):
+        for question, result in zip(batch, llm.improve_answers(batch, cv_text, job_title, session.settings["language"])):
             improved = hide_unsupported_numbers(result["improved"], sources)
             items.append({**question, "improved": improved, "advice": result["advice"]})
     if items and not any(item["improved"] for item in items):

@@ -16,7 +16,7 @@
 		try {
 			const data = await loginUser(email, password);
 			auth.setSession(data.access_token, data.user);
-			goto('/');
+			goto('/dashboard');
 		} catch (e) {
 			error = e.message ?? "Une erreur s'est produite.";
 		} finally {

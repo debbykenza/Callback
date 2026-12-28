@@ -9,7 +9,7 @@ from app.config import get_settings
 from app.database import Base, engine
 from app.llm.errors import LLMError
 from app.models import PERSONAS
-from app.routers import auth, cv, demo, history, offers, sessions, voice
+from app.routers import auth, cv, dashboard, demo, history, match, offers, sessions, voice
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +62,9 @@ def list_personas():
 app.include_router(auth.router)
 app.include_router(cv.router)
 app.include_router(offers.router)
+app.include_router(match.router)
 app.include_router(sessions.router)
 app.include_router(history.router)
+app.include_router(dashboard.router)
 app.include_router(voice.router)
 app.include_router(demo.router)

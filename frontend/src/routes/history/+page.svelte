@@ -4,6 +4,7 @@
 	import { listHistory, retrySession } from '$lib/api.js';
 	import { personaColor, personaInitial } from '$lib/personas.js';
 	import ProgressChart from '$lib/components/ProgressChart.svelte';
+	import { settingsLabel } from '$lib/settings.js';
 	import ScoreBadge from '$lib/components/ScoreBadge.svelte';
 
 	/** @type {any[]} */
@@ -134,7 +135,9 @@
 						<ScoreBadge score={selected.score} />
 					</div>
 					<div class="mb-4 text-[13px] text-[#6d8783]">
-						{selected.company} · {dateFormatter.format(new Date(selected.started_at))}
+						{selected.company} · {dateFormatter.format(new Date(selected.started_at))}{settingsLabel(selected.settings)
+							? ` · ${settingsLabel(selected.settings)}`
+							: ''}
 					</div>
 
 					<div class="mb-4 flex items-center gap-1.5 text-[12.5px] text-[#5b7d78]">
@@ -161,6 +164,13 @@
 								class="flex-1 rounded-xl border border-[#cfe0dc] bg-white py-2.5 text-center text-[13.5px] font-semibold text-[#3f5c57]"
 							>
 								Fiche complete
+							</a>
+						{:else}
+							<a
+								href="/interview/{selected.id}"
+								class="flex-1 rounded-xl border border-[#cfe0dc] bg-white py-2.5 text-center text-[13.5px] font-semibold text-[#3f5c57]"
+							>
+								Reprendre
 							</a>
 						{/if}
 						<button

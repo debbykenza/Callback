@@ -42,7 +42,7 @@ class FakeLLM:
     calls = 0
     broken = False
 
-    def improve_answers(self, questions, cv_text, job_title):
+    def improve_answers(self, questions, cv_text, job_title, language):
         FakeLLM.calls += 1
         if self.broken:
             raise LLMError("Gemini est surchargé en ce moment. Réessaie dans quelques minutes.")

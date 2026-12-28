@@ -23,7 +23,14 @@ def _get_owned_session_or_404(db: Session, session_id: str, user_id: str) -> Int
 @router.post("", response_model=SessionOut)
 def create(payload: SessionCreateIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     try:
-        session = create_session(db, payload.cv_id, payload.job_offer_id, payload.persona, user_id=current_user.id)
+        session = create_session(
+            db,
+            payload.cv_id,
+            payload.job_offer_id,
+            payload.persona,
+            user_id=current_user.id,
+            settings=payload.settings.model_dump(),
+        )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return session

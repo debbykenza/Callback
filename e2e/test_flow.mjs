@@ -88,8 +88,14 @@ async function run(page, provider) {
 	await page.locator('input[type="password"]').nth(0).fill(PASSWORD);
 	await page.locator('input[type="password"]').nth(1).fill(PASSWORD);
 	await page.click('button[type="submit"]');
-	await page.waitForSelector('text=Prepare ton prochain entretien');
+	await page.waitForSelector('text=Prépare ton prochain entretien');
 	console.log('   -> compte cree et connecte');
+
+	await page.click('a:has-text("Tableau de bord")');
+	await page.waitForSelector('text=Passe ton premier entretien');
+	await page.click('a:has-text("Commencer mon premier entretien")');
+	await page.waitForSelector('text=Prépare ton prochain entretien');
+	console.log('   -> tableau de bord vide affiche');
 
 	console.log('2) Upload du CV...');
 	await page.setInputFiles('input[type="file"]', CV_PATH);
@@ -98,8 +104,14 @@ async function run(page, provider) {
 	console.log("3) Collage de l'offre...");
 	await page.fill('textarea', OFFER_TEXT);
 
-	console.log("4) Selection d'une persona...");
+	console.log('3 bis) Analyse CV / offre...');
+	await page.click('button:has-text("Analyser mon CV")');
+	await page.waitForSelector('text=Questions probables');
+
+	console.log("4) Selection d'une persona et des reglages...");
 	await page.click('button:has-text("Marc")');
+	await page.getByText('Difficile', { exact: true }).click();
+	await page.waitForSelector("text=jusqu'à deux relances");
 
 	console.log("5) Clic sur Commencer l'entretien...");
 	await page.click('button:has-text("Commencer l\'entretien")');
@@ -161,16 +173,22 @@ async function run(page, provider) {
 	await page.click('button:has-text("Retenter")');
 	await page.waitForURL(/\/interview\//);
 	await page.waitForSelector('text=Je suis Marc');
+	await page.waitForSelector('text=Difficile'); // les reglages sont gardes
 	console.log('   -> nouvel entretien lance :', page.url());
 
 	console.log('13) Deconnexion puis reconnexion...');
-	await page.click('button:has-text("Se deconnecter")');
+	await page.click('button:has-text("Se déconnecter")');
 	await page.waitForFunction(() => !localStorage.getItem('callback_auth'));
 	await open(page, '/login');
 	await page.fill('input[type="email"]', EMAIL);
 	await page.fill('input[type="password"]', PASSWORD);
 	await page.click('button[type="submit"]');
-	await page.waitForSelector('text=Prepare ton prochain entretien');
+	await page.waitForURL(/\/dashboard$/);
+	await page.waitForSelector('text=Reprendre un entretien en cours');
+	for (const text of ['Dernière note', 'Tes notes par critère', 'À travailler maintenant']) {
+		await page.waitForSelector(`text=${text}`);
+	}
+	console.log('   -> tableau de bord affiche apres la connexion');
 	await page.click('a[href="/history"]');
 	await page.waitForSelector('text=2 entretiens simules');
 	console.log('   -> les deux entretiens sont toujours dans le compte');

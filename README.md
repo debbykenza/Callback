@@ -20,9 +20,19 @@ pour la configuration et les limites à connaître.
   elle va chercher le fragment de CV le plus pertinent (similarité cosinus)
   et s'appuie dessus pour poser une question ancrée dans du concret plutôt
   que générique.
+- **Analyse CV / offre** : avant de commencer, un bouton compare le CV aux
+  compétences de l'offre (montrées, à étoffer, absentes) et prévoit les questions
+  du recruteur. Un seul appel LLM par CV et par offre, puis le résultat est
+  enregistré. Une citation qui n'est pas dans le CV n'est pas affichée.
+- **Réglages de l'entretien** : type (mixte, RH, technique, motivation), durée,
+  difficulté et langue (français ou anglais, avec une fiche en français). Ils
+  valent à l'écrit et à l'oral, et « Retenter » les reprend. Tout est défini dans
+  `backend/app/interview_options.py`.
 - **Relances adaptatives** : après chaque réponse à une question de
   compétence, l'IA évalue si c'est assez concret. Si c'est vague, elle relance
-  une fois ("donne un exemple précis") avant de passer à la suite.
+  ("donne un exemple précis") avant de passer à la suite : une fois en difficulté
+  normale, deux en difficile, jamais en facile. Un seul appel LLM juge la réponse
+  et rédige la relance.
 - **Fiche récapitulative générée** : à la fin, un appel LLM récapitule le
   transcript en points forts / points à travailler / notes par critère
   (clarté technique, structure des réponses, gestion des relances).
@@ -33,9 +43,11 @@ pour la configuration et les limites à connaître.
   un entretien vocal), puis le résultat est enregistré.
 - **Fiche en PDF et courbe des notes** : bouton « PDF » sur la fiche, courbe en
   haut de l'historique, filtrable par poste.
+- **Tableau de bord** (`/dashboard`, page d'arrivée après la connexion) : dernière
+  note, moyenne, progression, critères à travailler et entretiens à reprendre.
 - **Historique + retry** : chaque entretien est stocké (CV utilisé, offre,
   persona, transcript, fiche). Depuis l'historique, tu peux retenter un
-  entretien avec les mêmes CV/offre/persona.
+  entretien avec les mêmes CV/offre/persona/réglages.
 - **Fournisseur LLM interchangeable** : le code ne dépend d'aucun fournisseur
   en particulier (voir [Fournisseurs LLM](#fournisseurs-llm) plus bas).
 - **Mode vocal (Gemini Live)** : bascule à tout moment entre entretien écrit
@@ -185,6 +197,10 @@ partagent la même limite. Tests : `backend/demo_test.py` et `e2e/test_demo.mjs`
   un faux serveur Gemini local (ni clé ni internet). `python gemini_test.py`.
 - `backend/review_test.py` : réponses améliorées et PDF, sur une base créée avant
   cette fonctionnalité. `python review_test.py`.
+- `backend/dashboard_test.py` : statistiques du tableau de bord.
+  `python dashboard_test.py`.
+- `backend/settings_test.py` : réglages d'entretien et analyse CV / offre, sur une
+  base créée avant ces fonctionnalités. `python settings_test.py`.
 - `backend/account_test.py` : mot de passe oublié, changement de mot de passe et
   suppression du compte avec toutes ses données. `python account_test.py`.
 - `e2e/test_flow.mjs` : le même parcours mais dans un vrai navigateur
@@ -236,6 +252,12 @@ Le lien pointe vers `FRONTEND_ORIGIN` : mets-y l'adresse du site en ligne.
 `frontend/src/lib/site.js` (responsable, contact, hébergeur, offre Gemini) : tant
 qu'une valeur manque, la page affiche « À compléter ». Mets la page à jour si le
 site enregistre ou envoie de nouvelles données.
+
+### Page À propos
+
+`/about` présente le projet et ses technologies. Le nom, le lien LinkedIn et la
+raison du projet se remplissent aussi dans `frontend/src/lib/site.js` (`owner`,
+`linkedinUrl`, `projectReason`).
 
 ## Limites connues (honnêtement)
 
