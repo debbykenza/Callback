@@ -126,7 +126,7 @@
 		<div class="{WRAP} grid items-center gap-11 pb-12 pt-8 lg:grid-cols-[1fr_1.35fr] lg:gap-14 xl:grid-cols-[1fr_1.25fr] xl:gap-12 lg:pb-[84px] lg:pt-16">
 			<div>
 				<h1 class="font-display text-[42px] font-semibold leading-none tracking-[-0.035em] text-balance lg:text-[58px] xl:text-[70px]">
-					<span class="inline-block">Entraîne-toi</span> <span class="inline-block">avant le vrai</span>
+					<span class="inline-block">Entraîne-toi</span> <span class="inline-block">avant ton vrai</span>
 					<span class="inline-block">entretien</span>
 				</h1>
 				<p class="mt-6 max-w-[34em] text-lg leading-normal text-[#d5ebe7] xl:text-xl">
