@@ -121,6 +121,7 @@ class MessageOut(BaseModel):
     persona: str | None  # recruteur qui parle ; None pour le candidat
     content: str
     is_followup: bool
+    only_asks: bool  # le candidat interroge le recruteur, sans repondre a sa question
     created_at: datetime
 
     model_config = {"from_attributes": True}

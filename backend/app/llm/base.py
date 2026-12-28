@@ -74,6 +74,14 @@ class MatchResult(TypedDict):
     questions: list[LikelyQuestion]
 
 
+class AnswerCheck(TypedDict):
+    """Lecture d'un message du candidat. Avec `only_question`, `followup` repose la question en cours."""
+
+    only_question: bool  # il interroge le recruteur sans repondre a la question posee
+    reply: str  # reponse du recruteur a la question du candidat ; "" s'il n'en pose pas
+    followup: str  # relance ; "" si la reponse est assez concrete
+
+
 class Colleague(TypedDict):
     name: str
     title: str
@@ -91,6 +99,7 @@ class InterviewContext(TypedDict):
     history: list[dict]
     settings: NotRequired[InterviewSettings]  # DEFAULT_SETTINGS si absent (demo)
     colleague: NotRequired[Colleague]  # l'autre membre du jury, qui a pose la derniere question
+    reply: NotRequired[str]  # ce que le recruteur vient de repondre a une question du candidat
 
 
 class LLMProvider(ABC):
@@ -140,7 +149,7 @@ class LLMProvider(ABC):
         """Genere une relance a partir de la reponse trop vague que le candidat vient de donner."""
 
     @abstractmethod
-    def follow_up_if_vague(
+    def check_answer(
         self,
         persona_name: str,
         skill: str,
@@ -148,9 +157,10 @@ class LLMProvider(ABC):
         answer: str,
         job_title: str,
         context: InterviewContext,
-    ) -> str:
-        """Juge la reponse et redige la relance en un seul appel : "" si la reponse est deja
-        assez concrete."""
+        can_follow_up: bool,
+    ) -> AnswerCheck:
+        """En un seul appel : repond a la question que le candidat pose peut-etre, juge sa reponse
+        et, si `can_follow_up`, redige la relance quand elle est trop vague."""
 
     @abstractmethod
     def generate_summary(

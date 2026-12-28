@@ -8,6 +8,7 @@ import httpx
 from app.interview_options import InterviewSettings, Language
 from app.llm import prompts
 from app.llm.base import (
+    AnswerCheck,
     AnsweredQuestion,
     CVStructured,
     EmbeddingProvider,
@@ -98,7 +99,7 @@ class OpenAILLMProvider(LLMProvider):
         system, user = prompts.followup_prompt(persona_name, skill, previous_question, answer, job_title, context)
         return self._chat(system, user).strip()
 
-    def follow_up_if_vague(
+    def check_answer(
         self,
         persona_name: str,
         skill: str,
@@ -106,9 +107,12 @@ class OpenAILLMProvider(LLMProvider):
         answer: str,
         job_title: str,
         context: InterviewContext,
-    ) -> str:
-        system, user = prompts.vague_check_prompt(persona_name, skill, previous_question, answer, job_title, context)
-        return prompts.parse_vague_check(self._chat_json(system, user))
+        can_follow_up: bool,
+    ) -> AnswerCheck:
+        system, user = prompts.answer_check_prompt(
+            persona_name, skill, previous_question, answer, job_title, context, can_follow_up
+        )
+        return prompts.parse_answer_check(self._chat_json(system, user))
 
     def generate_summary(
         self,

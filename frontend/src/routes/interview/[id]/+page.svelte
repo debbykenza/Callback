@@ -73,6 +73,7 @@
 	function reason(messages, index) {
 		const message = messages[index];
 		if (message.role !== 'assistant') return '';
+		if (messages[index - 1]?.only_asks) return ', répond à ta question';
 		if (message.is_followup) return jury ? ', rebondit sur ta réponse' : ', relance sur ta réponse';
 		const previous = messages.slice(0, index).findLast((m) => m.role === 'assistant')?.persona;
 		const last = isOver && index === messages.length - 1;

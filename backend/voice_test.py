@@ -54,6 +54,14 @@ def step(number):
     )
 
 
+def asks():
+    return message(
+        tool_call=types.LiveServerToolCall(
+            function_calls=[types.FunctionCall(id="q", name="candidate_question", args={})]
+        )
+    )
+
+
 END_OF_TURN = content(turn_complete=True)
 
 
@@ -277,6 +285,44 @@ def main():
         summary = client.post(f"/api/sessions/{interview['id']}/end", headers=headers)
         assert summary.status_code == 200, summary.text
         print("OK la fin est detectee et la fiche se genere")
+
+        # --- Le candidat interroge le recruteur ---
+        curious = new_interview()
+        fake = install([
+            says("Bonjour."), END_OF_TURN,
+            heard("Quel est le salaire ?"), asks(), says("L'annonce ne le dit pas. Presente-toi."), END_OF_TURN,
+            # Il repond et demande : la nouvelle etape prouve qu'il a repondu.
+            heard("Je suis etudiant. Et le rythme ?"), asks(), step(1), says("Trois semaines. Parle-moi de React."), END_OF_TURN,
+        ])
+        with call(curious) as ws:
+            ws.send_json({"type": "auth", "token": token})
+            read_until(ws, type="transcript", text="Trois semaines. Parle-moi de React.")
+            ws.send_json({"type": "end"})
+            read_until_close(ws)
+        curious = reload(curious)
+        assert [m["only_asks"] for m in curious["messages"]] == [False, True, False, False, False], curious["messages"]
+        assert curious["step"] == 2
+        instruction = fake.configs[0].system_instruction
+        assert OFFER in instruction and "candidate_question" in instruction
+        assert "n'invente aucun fait" in fake.sessions[0].tool_results[0]
+
+        curious = new_interview("marc")
+        fake = install(
+            [says("Bonjour."), END_OF_TURN],
+            [heard("Je suis etudiant."), step(1), says("Parle-moi de React."), END_OF_TURN],
+            [heard("C'est quoi l'equipe ?"), asks(), says("L'annonce ne le dit pas. Et React ?"), END_OF_TURN],
+            [heard("Un peu."), says("Un exemple ?"), END_OF_TURN],
+            [],
+        )
+        with call(curious) as ws:
+            ws.send_json({"type": "auth", "token": token})
+            read_until(ws, type="transcript", text="Un exemple ?")
+            ws.send_json({"type": "end"})
+            read_until_close(ws)
+        said = [m["is_followup"] for m in reload(curious)["messages"] if m["role"] == "assistant"]
+        assert said == [False, False, False, True], said
+        assert "deja relance" not in fake.configs[3].system_instruction, "repondre n'est pas relancer"
+        print("OK le recruteur repond aux questions sans compter de relance ni changer d'etape")
 
         # --- Jury : chaque recruteur a sa session, donc sa voix, et entend la reponse a son collegue ---
         jury = new_interview("marc")

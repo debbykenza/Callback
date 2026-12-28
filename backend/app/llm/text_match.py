@@ -129,6 +129,23 @@ def split_sentences(text: str) -> list[str]:
     return [p.strip(" \t-•*–·").rstrip(".").strip() for p in parts if p.strip(" \t-•*–·.")]
 
 
+# Debuts de phrase qui annoncent une question, meme quand le « ? » a ete oublie.
+_ASKS = re.compile(
+    r"\W*(?:(?:et|sinon|mais|and|so)\W+)?(?:quel(?:le)?s?(?! que\b)|combien|est[- ]ce que?|qu'est[- ]ce|peux[- ]tu|"
+    r"pouvez[- ]vous|pourrai[st]?[- ]tu|pourriez[- ]vous|y a[- ]t[- ]il|(?:j'aimerais|je voudrais|je souhaite) savoir|"
+    r"je me demand|what(?:'s| is| are)|how (?:much|many|big|long)|(?:can|could|do|would) you|(?:is|are) there|"
+    r"i(?:'d| would) like to know|i was wondering)",
+    re.IGNORECASE,
+)
+
+
+def find_questions(text: str) -> list[str]:
+    """Phrases du candidat qui semblent interroger le recruteur. Sert a savoir s'il faut demander
+    au modele de regarder de plus pres : une fausse alerte ne coute qu'un appel."""
+    sentences = (s.strip() for s in re.split(r"\n+|(?<=[.!?])\s+", text) if s.strip())
+    return [s for s in sentences if "?" in s or _ASKS.match(strip_accents(s).replace("’", "'"))]
+
+
 def shorten(text: str, limit: int = 140) -> str:
     text = " ".join(text.split())
     if len(text) <= limit:

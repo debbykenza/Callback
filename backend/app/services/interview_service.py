@@ -20,11 +20,12 @@ from app.interview_options import (
 )
 from app.llm.base import InterviewContext
 from app.llm.factory import get_embedding_provider, get_llm_provider
-from app.llm.text_match import looks_like_list, mentions, stems
+from app.llm.text_match import find_questions, looks_like_list, mentions, stems
 from app.models import (
     PERSONAS,
     CV,
     CVChunk,
+    CandidateQuestion,
     CVOfferMatch,
     InterviewSession,
     JobOffer,
@@ -38,6 +39,8 @@ from app.services.similarity import most_similar
 
 OPENING = "__opening__"
 CLOSING = "__closing__"
+# Ce qu'evaluent les etapes sans competence, pour situer une question du candidat.
+STEP_SUBJECTS = {OPENING: "la presentation du candidat", CLOSING: "la motivation du candidat pour ce poste"}
 END_MESSAGES = {
     "fr": "Merci pour tes réponses, on s'arrête là. Tu peux terminer l'entretien pour voir ta fiche récapitulative.",
     "en": "Thank you for your answers, that's all for today. You can now end the interview to see your summary.",
@@ -85,7 +88,13 @@ def followups_done(session: InterviewSession) -> int:
     """Nombre de relances deja faites sur la question en cours."""
     if not session.awaiting_followup:
         return 0
-    asked = [m.is_followup for m in session.messages if m.role == "assistant"]
+    asked = []
+    previous = None
+    for m in session.messages:
+        # Repondre a une question du candidat, puis reposer la sienne, n'est pas une nouvelle question.
+        if m.role == "assistant" and not (previous and previous.only_asks):
+            asked.append(m.is_followup)
+        previous = m
     count = 0
     while count < len(asked) and asked[-1 - count]:
         count += 1
@@ -218,11 +227,16 @@ def history_of(session: InterviewSession) -> list[dict]:
     jury = len(session.personas) > 1
     history = []
     for m in session.messages:
-        item = {"role": m.role, "content": m.content, "is_followup": m.is_followup}
+        item = {"role": m.role, "content": m.content, "is_followup": m.is_followup, "only_asks": m.only_asks}
         if jury and m.persona:
             item["speaker"] = PERSONAS[m.persona]["name"]
         history.append(item)
     return history
+
+
+def _join(reply: str, question: str) -> str:
+    """La reponse a la question du candidat, puis la suite de l'entretien dans un autre paragraphe."""
+    return "\n\n".join(part for part in (reply, question) if part)
 
 
 def submit_answer(db: Session, session: InterviewSession, content: str) -> InterviewSession:
@@ -243,23 +257,38 @@ def submit_answer(db: Session, session: InterviewSession, content: str) -> Inter
     history.append({"role": "user", "content": content})
     context = _build_context(job_offer, cv, history, settings, colleague)
 
-    db.add(new_message(session, content, speaker=None))
+    answer = new_message(session, content, speaker=None)
+    db.add(answer)
 
     current_skill = session.slots[session.current_slot_index]
     needs_check = current_skill not in (OPENING, CLOSING)
 
-    if needs_check and followups_done(session) < MAX_FOLLOWUPS[settings["difficulty"]]:
-        followup = llm.follow_up_if_vague(
+    can_follow_up = needs_check and followups_done(session) < MAX_FOLLOWUPS[settings["difficulty"]]
+    reply = ""
+
+    # Sans relance possible, l'appel ne sert que si le candidat semble poser une question.
+    if can_follow_up or find_questions(content):
+        check = llm.check_answer(
             persona_name=persona_meta["name"],
-            skill=current_skill,
+            skill=STEP_SUBJECTS.get(current_skill, current_skill),
             previous_question=previous_question,
             answer=content,
             job_title=job_offer.title,
             context=context,
+            can_follow_up=can_follow_up,
         )
-        if followup:
+        reply = check["reply"]
+        if check["only_question"]:
+            # On lui repond et on reste sur la meme question, sans compter de relance.
+            answer.question_row = CandidateQuestion()
+            pending = check["followup"] or previous_question.split("\n\n")[-1]
+            db.add(new_message(session, _join(reply, pending), speaker))
+            db.commit()
+            db.refresh(session)
+            return session
+        if can_follow_up and check["followup"]:
             session.awaiting_followup = True
-            db.add(new_message(session, followup, speaker, is_followup=True))
+            db.add(new_message(session, _join(reply, check["followup"]), speaker, is_followup=True))
             db.commit()
             db.refresh(session)
             return session
@@ -275,7 +304,7 @@ def submit_answer(db: Session, session: InterviewSession, content: str) -> Inter
             if colleague
             else END_MESSAGES[settings["language"]]
         )
-        db.add(new_message(session, goodbye, speaker))
+        db.add(new_message(session, _join(reply, goodbye), speaker))
         db.commit()
         db.refresh(session)
         return session
@@ -284,6 +313,8 @@ def submit_answer(db: Session, session: InterviewSession, content: str) -> Inter
     is_closing = next_skill == CLOSING
     cv_context = "" if is_closing or next_skill in MOTIVATION_THEMES else _retrieve_cv_context(db, session.cv_id, next_skill)
 
+    if reply:
+        context["reply"] = reply
     question = llm.generate_question(
         persona_name=persona_meta["name"],
         persona_tag=persona_meta["tag"],
@@ -294,7 +325,7 @@ def submit_answer(db: Session, session: InterviewSession, content: str) -> Inter
         is_closing=is_closing,
         context=context,
     )
-    db.add(new_message(session, question, speaker))
+    db.add(new_message(session, _join(reply, question), speaker))
     db.commit()
     db.refresh(session)
     return session

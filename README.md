@@ -33,6 +33,11 @@ pour la configuration et les limites à connaître.
   ("donne un exemple précis") avant de passer à la suite : une fois en difficulté
   normale, deux en difficile, jamais en facile. Un seul appel LLM juge la réponse
   et rédige la relance.
+- **Questions du candidat** : à l'écrit comme en visio, le recruteur répond à partir de
+  l'offre, puis reprend l'entretien. Ce que l'offre ne dit pas, il le signale au lieu de
+  l'inventer. Une question ne compte ni comme une réponse vague ni comme une étape (table
+  `candidate_questions`, créée au démarrage). C'est le même appel LLM que la relance ; il y
+  en a un de plus seulement si la question arrive quand aucune relance n'est possible.
 - **Fiche récapitulative générée** : à la fin, un appel LLM récapitule le
   transcript en points forts / points à travailler / notes par critère
   (clarté technique, structure des réponses, gestion des relances).
