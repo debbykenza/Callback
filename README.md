@@ -43,8 +43,10 @@ pour la configuration et les limites à connaître.
   un entretien vocal), puis le résultat est enregistré.
 - **Fiche en PDF et courbe des notes** : bouton « PDF » sur la fiche, courbe en
   haut de l'historique, filtrable par poste.
-- **Tableau de bord** (`/dashboard`, page d'arrivée après la connexion) : dernière
-  note, moyenne, progression, critères à travailler et entretiens à reprendre.
+- **Tableau de bord** (`/dashboard`, page d'arrivée après la connexion) : notes,
+  progression, critères à travailler, temps d'entraînement (estimé d'après l'heure des
+  messages), activité par semaine, résultats par type et par poste, compétences abordées
+  et entretiens à reprendre. Sans entretien terminé, un exemple signalé comme tel.
 - **Historique + retry** : chaque entretien est stocké (CV utilisé, offre,
   persona, transcript, fiche). Depuis l'historique, tu peux retenter un
   entretien avec les mêmes CV/offre/persona/réglages.

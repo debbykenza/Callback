@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.dependencies import get_current_user  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import CV, InterviewSession, InterviewSummary, JobOffer, User  # noqa: E402
+from app.models import CV, InterviewSession, InterviewSummary, JobOffer, Message, SessionSettings, User  # noqa: E402
 
 START = datetime(2026, 12, 1, tzinfo=timezone.utc)
 
@@ -63,6 +63,7 @@ def main():
         add_session(db, "u2", 0, 99, {"Autre compte": 99})
         empty = dashboard()
         assert empty["finished_count"] == empty["in_progress_count"] == 0
+        assert empty["practice_seconds"] == empty["answer_count"] == 0 and empty["activity"] == empty["skills"] == []
         assert empty["average_score"] is None and empty["results"] == [] and empty["criteria"] == []
 
         # Commence le premier, mais termine le dernier : c'est lui, le dernier entretien.
@@ -76,9 +77,22 @@ def main():
         assert [r["score"] for r in data["results"]] == [0, 61, 80] and data["results"][-1]["id"] == resumed
         assert (data["average_score"], data["best_score"], data["finished_count"]) == (47, 80, 3)
         assert data["criteria"] == [
-            {"label": "Structure", "average": 50, "count": 2}, {"label": "Clarté", "average": 80, "count": 3},
+            {"label": "Structure", "average": 50, "count": 2, "values": [40, 60]}, {"label": "Clarté", "average": 80, "count": 3, "values": [71, 80, 90]},
         ], data["criteria"]
         assert data["advice"] == ["conseil 80"]
+
+        # Une pause de deux heures ne compte que cinq minutes ; les sujets generaux ne sont pas des competences.
+        session = db.get(InterviewSession, resumed)
+        session.slots, session.current_slot_index = ["__opening__", "Excel", "travail en équipe", "Vente", "__closing__"], 3
+        for minutes, role in ((0, "assistant"), (2, "user"), (3, "assistant"), (123, "user")):
+            db.add(Message(session_id=resumed, role=role, content="x", created_at=START + timedelta(minutes=minutes)))
+        db.add(SessionSettings(session_id=resumed, duration="short", difficulty="easy", focus="hr", language="fr"))
+        db.commit()
+        data = dashboard()
+        assert (data["practice_seconds"], data["answer_count"]) == (8 * 60, 2), data["practice_seconds"]
+        assert data["skills"] == [{"label": "Excel", "count": 1}], data["skills"]
+        assert [r["focus"] for r in data["results"]] == ["mixed", "mixed", "hr"]
+        assert len(data["activity"]) == 3 and data["activity"][0].endswith(("Z", "+00:00"))
 
         for day in range(4, 8):
             add_session(db, "u1", day, step=day - 4, status="ready_to_end" if day == 7 else "active")

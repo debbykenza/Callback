@@ -21,7 +21,7 @@
 
 	$: innerWidth = Math.max(width - PAD.left - PAD.right, 1);
 	$: step = items.length > 1 ? innerWidth / (items.length - 1) : 0;
-	$: points = items.map((item, i) => ({ item, x: PAD.left + i * step, y: y(item.score) }));
+	$: points = items.map((item, i) => ({ item, x: items.length > 1 ? PAD.left + i * step : PAD.left + innerWidth / 2, y: y(item.score) }));
 	$: line = points.map((p, i) => `${i ? 'L' : 'M'}${p.x},${p.y}`).join('');
 	// Une date sur n, en partant de la derniere, pour qu'elles ne se chevauchent pas.
 	$: labelEvery = Math.max(1, Math.ceil(58 / (step || 58)));
@@ -42,7 +42,7 @@
 		{width}
 		height={HEIGHT}
 		role="group"
-		aria-label="Courbe des notes, de {items[0]?.score} à {items[last]?.score} sur 100 en {items.length} entretiens"
+		aria-label="Courbe des notes, de {items[0]?.score} à {items[last]?.score} sur 100 en {items.length} entretien{items.length > 1 ? 's' : ''}"
 		class="block"
 		on:pointermove={onMove}
 		on:pointerleave={() => (active = null)}

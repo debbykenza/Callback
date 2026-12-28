@@ -185,7 +185,7 @@ async function run(page, provider) {
 	await page.click('button[type="submit"]');
 	await page.waitForURL(/\/dashboard$/);
 	await page.waitForSelector('text=Reprendre un entretien en cours');
-	for (const text of ['Dernière note', 'Tes notes par critère', 'À travailler maintenant']) {
+	for (const text of ['Dernière note', 'Tes notes par critère', 'À travailler maintenant', 'Ton activité', 'Par poste']) {
 		await page.waitForSelector(`text=${text}`);
 	}
 	console.log('   -> tableau de bord affiche apres la connexion');

@@ -195,6 +195,7 @@ class DashboardSessionOut(BaseModel):
 class DashboardResultOut(DashboardSessionOut):
     finished_at: datetime
     score: int
+    focus: str
 
 
 class DashboardInProgressOut(DashboardSessionOut):
@@ -207,6 +208,12 @@ class DashboardCriterionOut(BaseModel):
     label: str
     average: int
     count: int
+    values: list[float]  # du plus ancien au plus recent
+
+
+class DashboardSkillOut(BaseModel):
+    label: str
+    count: int
 
 
 class DashboardOut(BaseModel):
@@ -217,6 +224,10 @@ class DashboardOut(BaseModel):
     criteria: list[DashboardCriterionOut]
     criteria_summaries: int
     advice: list[str]
+    practice_seconds: int
+    answer_count: int
+    activity: list[datetime]
+    skills: list[DashboardSkillOut]
     in_progress_count: int
     in_progress: list[DashboardInProgressOut]
 
