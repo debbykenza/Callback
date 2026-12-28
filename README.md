@@ -141,9 +141,16 @@ les embeddings stockés ne sont pas comparables d'un fournisseur à l'autre
 ### Quand Gemini est surchargé
 
 Une erreur 503 de Gemini (« high demand ») vient de Google et passe en général
-toute seule. Le backend réessaie pendant une quinzaine de secondes, puis le site
-affiche un message en français. Rien n'est enregistré à moitié : il suffit de
-recliquer. Les autres pannes (limite d'utilisation, clé refusée, modèle
+toute seule. Le backend réessaie quelques secondes, puis passe à un modèle de
+secours : `gemini-3.5-flash-lite`, puis `gemini-3.6-flash`. Il fait de même si le
+quota du modèle principal est épuisé ou s'il met trop de temps à répondre. Les
+modèles se règlent avec `GEMINI_TEXT_MODEL` et `GEMINI_FALLBACK_MODELS` (séparés
+par des virgules, vide = aucun secours) dans `backend/.env`. Le terminal du
+backend indique quand un modèle est abandonné. Seul le modèle des embeddings n'a
+pas de secours, car les vecteurs de deux modèles ne sont pas comparables.
+
+Si aucun modèle ne répond, le site affiche un message en français. Rien n'est
+enregistré à moitié : il suffit de recliquer. Les autres pannes (limite d'utilisation, clé refusée, modèle
 inconnu) ont chacune leur message, et le détail est dans le terminal du backend.
 
 ### Pourquoi les questions du mode `mock` semblent génériques

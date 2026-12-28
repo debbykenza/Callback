@@ -21,7 +21,9 @@ def get_llm_provider() -> LLMProvider:
     if settings.llm_provider == "gemini":
         if not settings.gemini_api_key:
             raise LLMError("LLM_PROVIDER=gemini, mais GEMINI_API_KEY est vide dans backend/.env.")
-        return GeminiLLMProvider(settings.gemini_api_key, settings.gemini_text_model)
+        return GeminiLLMProvider(
+            settings.gemini_api_key, settings.gemini_text_model, settings.gemini_fallback_list
+        )
     return MockLLMProvider()
 
 

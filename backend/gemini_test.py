@@ -1,5 +1,5 @@
 """Verifie le comportement du parcours ecrit quand Gemini est en panne : nouvel essai si la
-panne est passagere, sinon message clair en francais et rien d'enregistre a moitie.
+panne est passagere, puis modele de secours, sinon message clair en francais et rien d'enregistre a moitie.
 
 Le vrai SDK google-genai est utilise, mais branche sur un faux serveur Gemini local :
 ni cle API, ni connexion internet.   python gemini_test.py
@@ -18,14 +18,18 @@ DB_FILE.unlink(missing_ok=True)
 class FakeGemini(BaseHTTPRequestHandler):
     failures: list[int] = []  # codes a renvoyer aux prochains appels, avant de repondre normalement
     always: int | None = None  # code renvoye a tous les appels
+    down: dict[str, int] = {}  # modele -> code renvoye a tous ses appels
     empty = False  # repond sans texte
     calls = 0
+    models: list[str] = []  # modele demande a chaque appel
 
     def do_POST(self):
         cls = FakeGemini
         cls.calls += 1
         body = self.rfile.read(int(self.headers["Content-Length"])).decode()
-        code = cls.failures.pop(0) if cls.failures else cls.always
+        model = self.path.split("/models/")[1].split(":")[0]
+        cls.models.append(model)
+        code = cls.failures.pop(0) if cls.failures else cls.always or cls.down.get(model)
         if code:
             self.reply(code, {"error": {"code": code, "message": "high demand", "status": "UNAVAILABLE"}})
         elif "embed" in self.path.lower():
@@ -67,6 +71,9 @@ os.environ.update(
     DATABASE_URL=f"sqlite:///{DB_FILE.as_posix()}",
     LLM_PROVIDER="gemini",
     GEMINI_API_KEY="fausse-cle",
+    GEMINI_TEXT_MODEL="principal",
+    GEMINI_FALLBACK_MODELS="secours-1, secours-2",
+    GEMINI_EMBED_MODEL="vecteurs",
     GOOGLE_GEMINI_BASE_URL=f"http://127.0.0.1:{server.server_port}",
     FRONTEND_ORIGIN=ORIGIN,
     NO_PROXY="127.0.0.1",
@@ -76,6 +83,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.database import SessionLocal, engine  # noqa: E402
 from app.llm import gemini_provider  # noqa: E402
+from app.llm.factory import get_llm_provider  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import CV, InterviewSession, InterviewSummary, JobOffer  # noqa: E402
 
@@ -121,7 +129,7 @@ def main():
         def send_offer():
             return client.post("/api/offers", json={"raw_text": "Developpeur React chez Niji"})
 
-        assert fails(send_cv, 503, "surchargé") == 5, "1 appel + 4 nouveaux essais"
+        assert fails(send_cv, 503, "surchargé") == 7, "3 essais du modele principal, 2 par secours"
         assert count(CV) == 0
         cv = works(send_cv)
         fails(send_offer, 503, "surchargé")
@@ -161,8 +169,42 @@ def main():
         works(lambda: client.post(f"{url}/retry"))
         print("OK fiche et nouvel entretien")
 
+        # --- Modele de secours ---
+        provider = get_llm_provider()
+
+        def offer_with(down: dict[str, int]) -> list[str]:
+            """Offre reussie malgre les modeles en panne `down`. Renvoie les modeles appeles."""
+            FakeGemini.down, FakeGemini.models = down, []
+            resp = send_offer()
+            FakeGemini.down = {}
+            assert resp.status_code == 200, resp.text
+            return FakeGemini.models
+
+        provider._paused_until.clear()
+        assert offer_with({"principal": 503}) == ["principal"] * 3 + ["secours-1"]
+        assert offer_with({"principal": 503}) == ["secours-1"], "le modele en panne n'est pas reessaye tout de suite"
+        provider._paused_until["principal"] = 0  # la pause est finie
+        assert offer_with({}) == ["principal"]
+        for code in (429, 504):
+            provider._paused_until.clear()
+            assert offer_with({"principal": code}) == ["principal", "secours-1"]
+        provider._paused_until.clear()
+        assert offer_with({"principal": 503, "secours-1": 404}) == ["principal"] * 3 + ["secours-1", "secours-2"]
+        provider._paused_until.clear()
+        FakeGemini.down = {"vecteurs": 503}
+        FakeGemini.models = []
+        resp = send_cv()
+        FakeGemini.down = {}
+        assert resp.status_code == 503 and "surchargé" in resp.json()["detail"], resp.text
+        assert FakeGemini.models == ["principal"] + ["vecteurs"] * 5, "les vecteurs ne changent pas de modele"
+        budget, gemini_provider.TIME_BUDGET = gemini_provider.TIME_BUDGET, -1
+        assert fails(send_offer, 504, "surchargé") == 1, "temps ecoule : pas d'autre modele"
+        gemini_provider.TIME_BUDGET = budget
+        provider._paused_until.clear()
+        print("OK modele de secours")
+
         # Ces erreurs ne passent pas en attendant : pas de nouvel essai.
-        assert fails(send_offer, 429, "limite d'utilisation") == 1
+        assert fails(send_offer, 429, "limite d'utilisation") == 3, "un essai par modele"
         assert fails(send_offer, 403, "clé API") == 1
         assert fails(send_offer, 404, "GEMINI_TEXT_MODEL") == 1
         assert fails(send_offer, 400, "terminal du backend") == 1

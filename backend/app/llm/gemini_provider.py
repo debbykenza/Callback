@@ -36,11 +36,15 @@ from app.llm.json_utils import parse_json_response
 
 logger = logging.getLogger(__name__)
 
-# Pannes passageres cote Google. Le 429 (quota) n'y est pas : attendre quelques secondes n'y
-# change rien, et chaque nouvel essai compterait dans le quota.
+# Pannes passageres cote Google : un nouvel essai avec le meme modele a une chance de passer.
 RETRYABLE_CODES = {500, 502, 503}
-RETRY_DELAYS = (1, 2, 4, 8)  # secondes d'attente avant chaque nouvel essai
-TIMEOUT_MS = 60_000
+# Secondes d'attente avant chaque nouvel essai.
+EMBED_DELAYS = (1, 2, 4, 8)  # pas de modele de secours : ses vecteurs ne seraient pas comparables
+FIRST_MODEL_DELAYS = (1, 2)
+NEXT_MODEL_DELAYS = (2,)
+MODEL_PAUSE = 120  # un modele en panne ou a court de quota passe en dernier pendant ce temps
+TIMEOUT_MS = 45_000
+TIME_BUDGET = 60  # au-dela, on n'essaie plus d'autre modele : l'utilisateur attend devant l'ecran
 
 
 def _make_client(api_key: str) -> genai.Client:
@@ -69,9 +73,14 @@ def _explain(exc: Exception) -> str:
     return "Gemini a refusé la demande. Le détail est affiché dans le terminal du backend."
 
 
-def _call(method, **kwargs):
-    """Appelle Gemini, en reessayant pendant une quinzaine de secondes si la panne est passagere."""
-    for delay in (*RETRY_DELAYS, None):
+def _failure(exc: Exception) -> LLMError:
+    logger.error("Appel a Gemini en echec : %s", exc)
+    return LLMError(_explain(exc))
+
+
+def _call(method, delays: tuple[int, ...], **kwargs):
+    """Appelle Gemini, en reessayant si la panne est passagere. Leve l'erreur d'origine sinon."""
+    for delay in (*delays, None):
         try:
             return method(**kwargs)
         except (errors.APIError, httpx.HTTPError) as exc:
@@ -80,24 +89,51 @@ def _call(method, **kwargs):
             else:
                 retryable = not isinstance(exc, httpx.TimeoutException)  # deja attendu TIMEOUT_MS
             if delay is None or not retryable:
-                logger.error("Appel a Gemini en echec : %s", exc)
-                raise LLMError(_explain(exc)) from exc
-            logger.warning("Gemini indisponible, nouvel essai dans environ %s s : %s", delay, exc)
+                raise
+            logger.warning(
+                "Gemini (%s) indisponible, nouvel essai dans environ %s s : %s", kwargs["model"], delay, exc
+            )
             # Un peu de hasard pour ne pas reessayer en meme temps que tout le monde.
             time.sleep(delay + random.uniform(0, 0.5))
 
 
 class GeminiLLMProvider(LLMProvider):
-    def __init__(self, api_key: str, model: str):
+    def __init__(self, api_key: str, model: str, fallback_models: list[str] | None = None):
         self.client = _make_client(api_key)
-        self.model = model
+        self.models = list(dict.fromkeys([model, *(fallback_models or [])]))
+        self._paused_until: dict[str, float] = {}
+
+    def _call_models(self, **kwargs):
+        """Essaie le modele principal, puis ceux de secours s'il est surcharge, trop lent ou a
+        court de quota (Google compte le quota gratuit modele par modele)."""
+        start = time.monotonic()
+        failures: dict[str, Exception] = {}
+        for model in sorted(self.models, key=lambda m: self._paused_until.get(m, 0) > start):
+            delays = NEXT_MODEL_DELAYS if failures else FIRST_MODEL_DELAYS
+            try:
+                return _call(self.client.models.generate_content, delays, model=model, **kwargs)
+            except (errors.APIError, httpx.TimeoutException) as exc:
+                code = exc.code if isinstance(exc, errors.APIError) else 504
+                unknown_fallback = code == 404 and model != self.models[0]
+                if code != 429 and code < 500 and not unknown_fallback:
+                    raise _failure(exc) from exc  # cle refusee, demande invalide... : pareil partout
+                failures[model] = exc
+                self._paused_until[model] = time.monotonic() + MODEL_PAUSE
+                logger.warning("Modele Gemini %s abandonne pour l'instant : %s", model, exc)
+                if time.monotonic() - start > TIME_BUDGET:
+                    break
+            except httpx.HTTPError as exc:
+                raise _failure(exc) from exc  # pas de connexion : changer de modele n'y ferait rien
+        # C'est la panne du modele principal qui interesse l'utilisateur.
+        exc = failures.get(self.models[0]) or next(iter(failures.values()))
+        raise _failure(exc) from exc
 
     def _generate(self, system: str, user: str, json_mode: bool = False) -> str:
         config = types.GenerateContentConfig(
             system_instruction=system,
             response_mime_type="application/json" if json_mode else None,
         )
-        resp = _call(self.client.models.generate_content, model=self.model, contents=user, config=config)
+        resp = self._call_models(contents=user, config=config)
         if not (resp.text or "").strip():
             raise LLMError("Gemini a renvoyé une réponse vide. Réessaie.")
         return resp.text
@@ -202,5 +238,8 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
         self.model = model
 
     def embed(self, text: str) -> list[float]:
-        resp = _call(self.client.models.embed_content, model=self.model, contents=text)
+        try:
+            resp = _call(self.client.models.embed_content, EMBED_DELAYS, model=self.model, contents=text)
+        except (errors.APIError, httpx.HTTPError) as exc:
+            raise _failure(exc) from exc
         return list(resp.embeddings[0].values)

@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_live_model: str = "gemini-3.8-live"
     gemini_text_model: str = "gemini-flash-latest"
+    # Essayes dans l'ordre si le modele ci-dessus est surcharge ou a court de quota. Vide = aucun.
+    gemini_fallback_models: str = "gemini-3.5-flash-lite,gemini-3.6-flash"
     gemini_embed_model: str = "gemini-embedding-001"
     gemini_voice_map_claire: str = "Aoede"
     gemini_voice_map_marc: str = "Charon"
@@ -51,6 +53,10 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     email_from: str = ""
     password_reset_expire_minutes: int = 60
+
+    @property
+    def gemini_fallback_list(self) -> list[str]:
+        return [m.strip() for m in self.gemini_fallback_models.split(",") if m.strip()]
 
     @property
     def email_enabled(self) -> bool:
