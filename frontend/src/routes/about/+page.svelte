@@ -128,20 +128,18 @@
 
 	<section class="mt-12 border-t border-[#dde9e7] pt-8">
 		<h2 class="font-display text-xl font-bold text-teal-900">Qui a créé Callback</h2>
-		<p class="mt-3"><ToFill value={site.owner} label="ton nom" /></p>
+		<p class="mt-3"><ToFill value={site.authorName} label="nom à afficher" /></p>
 		<ul class="mt-3 space-y-2">
 			<li>
 				GitHub :
 				<a href={site.githubUrl} target="_blank" rel="noreferrer" class="break-words underline">{site.githubUrl.replace('https://', '')}</a>
 			</li>
-			<li>
-				LinkedIn :
-				{#if site.linkedinUrl}
+			{#if site.linkedinUrl}
+				<li>
+					LinkedIn :
 					<a href={site.linkedinUrl} target="_blank" rel="noreferrer" class="underline">voir le profil</a>
-				{:else}
-					<ToFill label="lien de ton profil LinkedIn" />
-				{/if}
-			</li>
+				</li>
+			{/if}
 		</ul>
 	</section>
 </div>

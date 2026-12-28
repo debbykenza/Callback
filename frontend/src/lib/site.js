@@ -10,12 +10,13 @@ export const site = {
 	// Offre de la cle Gemini : 'gratuite' ou 'payante'. Google traite les donnees differemment.
 	geminiPlan: '',
 
-	// Page A propos. Le nom affiche est celui de `owner`, plus haut.
+	// Page A propos. Nom affiche ; `owner`, plus haut, sert a la page de confidentialite.
+	authorName: 'Keni',
 	// Depot du code.
 	githubUrl: 'https://github.com/debbykenza/Callback',
-	// Lien complet du profil. Ex : 'https://www.linkedin.com/in/...'
+	// Lien complet du profil. Ex : 'https://www.linkedin.com/in/...' Vide : rien ne s'affiche.
 	linkedinUrl: '',
 	// Pourquoi Callback a ete cree, en une ou deux phrases. Entre `accents graves` : le texte
 	// peut alors contenir des apostrophes.
-	projectReason: ``
+	projectReason: `La plupart des entraînements à l'entretien posent les mêmes questions à tout le monde. Callback part d'une vraie offre et de ton propre CV, pour que tu t'entraînes sur les questions qu'un recruteur pourrait vraiment te poser.`
 };

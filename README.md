@@ -256,8 +256,8 @@ site enregistre ou envoie de nouvelles données.
 ### Page À propos
 
 `/about` présente le projet et ses technologies. Le nom, le lien LinkedIn et la
-raison du projet se remplissent aussi dans `frontend/src/lib/site.js` (`owner`,
-`linkedinUrl`, `projectReason`).
+raison du projet se remplissent aussi dans `frontend/src/lib/site.js` (`authorName`,
+`linkedinUrl`, `projectReason`). Sans lien LinkedIn, la ligne est masquée.
 
 ## Limites connues (honnêtement)
 
