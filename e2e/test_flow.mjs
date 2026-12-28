@@ -79,7 +79,7 @@ async function answer(page, content) {
 async function run(page, provider) {
 	console.log(`1) Page d'accueil puis inscription avec ${EMAIL}...`);
 	await open(page, '/');
-	await page.waitForURL(/\/landing/);
+	await page.waitForURL(/\/welcome/);
 	await page.waitForLoadState('networkidle');
 	await page.locator('a[href="/signup"]').first().click();
 	await page.waitForURL(/\/signup/);

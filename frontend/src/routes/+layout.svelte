@@ -5,10 +5,11 @@
 	import { goto } from '$app/navigation';
 	import { auth } from '$lib/auth.js';
 
-	// Page d'accueil montree aux visiteurs non connectes : '/landing2' (photo) ou '/landing' (sobre).
-	const VISITOR_HOME = '/landing2';
+	// Page d'accueil montree aux visiteurs non connectes. Anciennes versions : '/landing' et '/landing2'.
+	const VISITOR_HOME = '/welcome';
 
 	const PUBLIC_ROUTES = [
+		'/welcome',
 		'/landing',
 		'/demo',
 		'/login',

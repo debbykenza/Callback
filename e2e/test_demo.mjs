@@ -53,8 +53,8 @@ async function run(browser, home, viewport, name) {
 const browser = await chromium.launch();
 try {
 	await Promise.all([
-		run(browser, '/landing2', { width: 1280, height: 800 }, 'ordinateur'),
-		run(browser, '/landing', { width: 390, height: 844 }, 'telephone')
+		run(browser, '/welcome', { width: 1280, height: 800 }, 'ordinateur'),
+		run(browser, '/welcome', { width: 390, height: 844 }, 'telephone')
 	]);
 	console.log('\nDEMO E2E OK');
 } catch (err) {
