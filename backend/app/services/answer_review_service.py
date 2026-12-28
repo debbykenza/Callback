@@ -29,9 +29,15 @@ _NUMBER_WORDS = {
 def pair_questions(messages: list[Message]) -> list[AnsweredQuestion]:
     """Regroupe chaque question avec sa reponse, et les relances avec la question d'origine.
 
-    A la voix, une meme prise de parole peut etre enregistree en plusieurs messages."""
+    A la voix, une meme prise de parole peut etre enregistree en plusieurs messages. Quand le candidat
+    a interroge le recruteur, cet apartee est laisse de cote : sa vraie reponse vient ensuite."""
     turns: list[dict] = []
+    aside = False
     for m in messages:
+        if m.role == "user":
+            aside = m.only_asks
+        if aside:
+            continue
         if turns and turns[-1]["role"] == m.role:
             turns[-1]["content"] += f"\n{m.content}"
         else:

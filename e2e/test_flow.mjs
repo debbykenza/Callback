@@ -122,6 +122,11 @@ async function run(page, provider) {
 	console.log("6) Reponse a la question d'ouverture...");
 	await answer(page, INTRO_ANSWER);
 
+	console.log('6 bis) Question posee au recruteur : il repond et garde la meme question...');
+	const asked = await answer(page, 'Quel est le salaire ?');
+	await page.getByText('répond à ta question').waitFor();
+	if (asked.step !== 2) throw new Error("Une question du candidat ne doit pas changer d'etape.");
+
 	console.log('7) Reponse volontairement vague (doit declencher une relance)...');
 	let session = await answer(page, VAGUE_ANSWER);
 	if (session.messages.at(-1).is_followup) {

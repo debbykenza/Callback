@@ -149,7 +149,7 @@ def main():
         assert settings_label(DEFAULT_SETTINGS) == ""
 
         context = {"company": "", "seniority": "", "offer_text": "", "cv_text": "", "history": [], "settings": english}
-        system, _ = prompts.vague_check_prompt("Marc", "React", "Q ?", "R", "Dev", context)
+        system, _ = prompts.answer_check_prompt("Marc", "React", "Q ?", "R", "Dev", context, True)
         assert "mene en anglais" in system and "uniquement en anglais" in system and "Niveau difficile" in system
         assert prompts.summary_note(None) == "" and "en francais" in prompts.summary_note(english)
         print("OK langue et nouvel essai")

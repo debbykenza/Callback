@@ -16,6 +16,7 @@ from app.interview_options import (
     Language,
 )
 from app.llm.base import (
+    AnswerCheck,
     AnsweredQuestion,
     CVStructured,
     EmbeddingProvider,
@@ -30,12 +31,14 @@ from app.llm.base import (
 )
 from app.llm.prompts import SUMMARY_CRITERIA
 from app.llm.text_match import (
+    find_questions,
     find_skills,
     is_known_skill,
     looks_like_list,
     mentions,
     shorten,
     split_sentences,
+    stems,
     strip_accents,
 )
 
@@ -48,6 +51,7 @@ _DIFFICULTY_HINTS = {
     "fr": {"easy": " Un exemple simple suffit.", "hard": " Sois précis sur tes choix et leurs limites."},
     "en": {"easy": " A simple example is enough.", "hard": " Be precise about your choices and their limits."},
 }
+_GREETING = re.compile(r"^(?:Bonjour|Hello), .*? (?:Je suis|I'm) .*?\.\s+")
 _CONTACT = re.compile(r"@|https?://|www\.|(?:\d[ .]?){9,}")
 
 
@@ -327,7 +331,7 @@ class MockLLMProvider(LLMProvider):
             f"le contexte, ce que tu as fait, et {missing} ?"
         )
 
-    def follow_up_if_vague(
+    def check_answer(
         self,
         persona_name: str,
         skill: str,
@@ -335,10 +339,38 @@ class MockLLMProvider(LLMProvider):
         answer: str,
         job_title: str,
         context: InterviewContext,
-    ) -> str:
-        if self.assess_specificity(answer, previous_question):
-            return ""
-        return self.generate_followup(persona_name, skill, previous_question, answer, job_title, context)
+        can_follow_up: bool,
+    ) -> AnswerCheck:
+        questions = find_questions(answer)
+        rest = answer
+        for question in questions:
+            rest = rest.replace(question, " ")
+        reply = self._reply(questions, context) if questions else ""
+        if questions and len(rest.split()) < 6:
+            english = (context.get("settings") or DEFAULT_SETTINGS)["language"] == "en"
+            back = "Back to the question: " if english else "Revenons à la question : "
+            pending = previous_question.split("\n\n")[-1].removeprefix(back)
+            pending = _GREETING.sub("", pending)  # on ne se presente pas deux fois
+            return {"only_question": True, "reply": reply, "followup": f"{back}{pending}"}
+        followup = ""
+        if can_follow_up and not self.assess_specificity(rest, previous_question):
+            followup = self.generate_followup(persona_name, skill, previous_question, rest, job_title, context)
+        return {"only_question": False, "reply": reply, "followup": followup}
+
+    @staticmethod
+    def _reply(questions: list[str], context: InterviewContext) -> str:
+        """Le mock ne comprend pas la question : il cite la phrase de l'offre qui partage ses mots."""
+        english = (context.get("settings") or DEFAULT_SETTINGS)["language"] == "en"
+        wanted = stems(" ".join(questions))
+        body = split_sentences(context["offer_text"].strip().partition("\n")[2])
+        found = max(body, key=lambda s: len(wanted & stems(s)), default="")
+        if not wanted & stems(found):
+            return (
+                "Good question. The job ad doesn't say, so I'd rather not guess."
+                if english
+                else "Bonne question. L'annonce ne le précise pas, et je préfère ne rien inventer."
+            )
+        return f"Good question. The job ad says: “{shorten(found)}”." if english else f"Bonne question. L'annonce indique : « {shorten(found)} »."
 
     def generate_summary(
         self,
@@ -348,7 +380,7 @@ class MockLLMProvider(LLMProvider):
         settings: InterviewSettings | None = None,
         panel: list[PanelMember] | None = None,
     ) -> SummaryResult:
-        user_answers = [m for m in transcript if m["role"] == "user"]
+        user_answers = [m for m in transcript if m["role"] == "user" and not m.get("only_asks")]
         followups_asked = sum(1 for m in transcript if m["role"] == "assistant" and m.get("is_followup"))
         avg_len = (sum(len(a["content"].split()) for a in user_answers) / len(user_answers)) if user_answers else 0
 
@@ -393,7 +425,7 @@ class MockLLMProvider(LLMProvider):
         transcript: list[dict], panel: list[PanelMember], clarity: int, structure: int, followups: int, score: int
     ) -> dict:
         """Le mock ne comprend pas les reponses : il cite la plus longue, et celle qui a appele une relance."""
-        answers = [m["content"] for m in transcript if m["role"] == "user"]
+        answers = [m["content"] for m in transcript if m["role"] == "user" and not m.get("only_asks")]
         if not panel or not answers:
             return {}
         best = shorten(max(answers, key=len), 110)

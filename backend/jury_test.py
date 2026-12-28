@@ -49,13 +49,13 @@ def check_prompts():
         "history": [{"role": "assistant", "content": "Q1", "speaker": "Claire"}, {"role": "user", "content": "R1"}],
         "colleague": {"name": "Claire", "title": "Ressources humaines"},
     }
-    system, user = prompts.vague_check_prompt("Marc", "React", "Q1", "R1", "Dev", context)
+    system, user = prompts.answer_check_prompt("Marc", "React", "Q1", "R1", "Dev", context, True)
     assert "toi et Claire (Ressources humaines)" in system
     assert "A la question de Claire « Q1 »" in user and "Claire : Q1" in user, user
     _, opening = prompts.question_prompt("Marc", "", "", "", "Dev", True, False, {**context, "history": []})
     assert "Presente aussi Claire" in opening
     alone = {k: v for k, v in context.items() if k != "colleague"}
-    system, user = prompts.vague_check_prompt("Marc", "React", "Q1", "R1", "Dev", alone)
+    system, user = prompts.answer_check_prompt("Marc", "React", "Q1", "R1", "Dev", alone, True)
     assert "Vous etes deux" not in system and "A ta question « Q1 »" in user
 
     system, _ = prompts.summary_prompt([], "Dev", [], None, None)

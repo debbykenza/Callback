@@ -179,6 +179,14 @@ class Message(Base):
 
     session: Mapped["InterviewSession"] = relationship(back_populates="messages")
     speaker_row: Mapped["MessageSpeaker | None"] = relationship(cascade="all, delete-orphan", uselist=False, lazy="joined")
+    question_row: Mapped["CandidateQuestion | None"] = relationship(
+        cascade="all, delete-orphan", uselist=False, lazy="joined"
+    )
+
+    @property
+    def only_asks(self) -> bool:
+        """Vrai si le candidat a seulement pose une question au recruteur, sans repondre a la sienne."""
+        return self.question_row is not None
 
     @property
     def persona(self) -> str | None:
@@ -195,6 +203,14 @@ class MessageSpeaker(Base):
 
     message_id: Mapped[str] = mapped_column(ForeignKey("messages.id"), primary_key=True)
     persona: Mapped[str] = mapped_column(String)
+
+
+class CandidateQuestion(Base):
+    """Marque un message ou le candidat interroge le recruteur : ce n'est pas une reponse a juger."""
+
+    __tablename__ = "candidate_questions"
+
+    message_id: Mapped[str] = mapped_column(ForeignKey("messages.id"), primary_key=True)
 
 
 class InterviewSummary(Base):
