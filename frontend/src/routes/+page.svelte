@@ -4,12 +4,16 @@
 	import { listPersonas, uploadCv, createOffer, createSession, matchCvOffer } from '$lib/api.js';
 	import { DEFAULT_SETTINGS, settingOption } from '$lib/settings.js';
 	import MatchReport from '$lib/components/MatchReport.svelte';
+	import { personaNames } from '$lib/personas.js';
+	import PersonaAvatar from '$lib/components/PersonaAvatar.svelte';
 	import PersonaCard from '$lib/components/PersonaCard.svelte';
 	import SettingsPicker from '$lib/components/SettingsPicker.svelte';
 
-	/** @type {{id: string, name: string, tag: string}[]} */
+	/** @type {import('$lib/personas.js').Persona[]} */
 	let personas = [];
-	let selectedPersona = '';
+	let jury = false;
+	/** Un recruteur, ou deux pour un jury : le premier ouvre l'entretien. @type {string[]} */
+	let picked = [];
 	let offerText = '';
 	/** @type {File | null} */
 	let cvFile = null;
@@ -33,12 +37,28 @@
 
 	onMount(async () => {
 		try {
-			personas = await listPersonas();
-			if (personas.length) selectedPersona = personas[0].id;
+			personas = (await listPersonas()).filter((p) => !p.retired);
+			picked = personas.slice(0, 1).map((p) => p.id);
 		} catch (e) {
 			error = e.message;
 		}
 	});
+
+	/** @param {boolean} wanted */
+	function setJury(wanted) {
+		if (wanted === jury) return;
+		jury = wanted;
+		const [first] = picked;
+		const second = personas.find((p) => p.id !== first)?.id;
+		picked = jury && second ? [first, second] : [first];
+	}
+
+	/** Dans un jury, un nouveau choix remplace le second ; recliquer sur le second lui fait ouvrir l'entretien. @param {string} id */
+	function pick(id) {
+		if (!jury) picked = [id];
+		else if (picked[1] === id) picked = [id, picked[0]];
+		else if (picked[0] !== id) picked = [picked[0], id];
+	}
 
 	/** @param {Event} e */
 	function onFileChange(e) {
@@ -48,9 +68,13 @@
 
 	$: hasDocuments = !!cvFile && offerText.trim().length > 20;
 	$: busy = submitting || analyzing;
-	$: canSubmit = hasDocuments && !!selectedPersona && !busy;
+	$: canSubmit = hasDocuments && picked.length > 0 && !busy;
 	// Une analyse ne reste affichee que pour le CV et l'offre en cours.
 	$: match = analysis && analysis.file === cvFile && analysis.text === offerText ? analysis.result : null;
+
+	$: secondRole = settings.difficulty === 'easy' ? 'Prend le relais' : 'Rebondit et relance';
+	$: names = personaNames(picked, personas);
+	$: [firstName, secondName] = picked.map((id) => personaNames([id], personas));
 
 	/** Envoie le CV et l'offre, sauf s'ils l'ont deja ete. @param {File} file @param {string} text */
 	async function saveDocuments(file, text) {
@@ -84,14 +108,15 @@
 		}
 	}
 
-	async function start() {
+	/** @param {'visio' | 'ecrit'} mode */
+	async function start(mode) {
 		if (!canSubmit || !cvFile) return;
 		submitting = true;
 		error = null;
 		try {
 			const { cvId, offerId } = await saveDocuments(cvFile, offerText);
-			const session = await createSession(cvId, offerId, selectedPersona, settings);
-			goto(`/interview/${session.id}`);
+			const session = await createSession(cvId, offerId, picked, settings);
+			goto(`/interview/${session.id}${mode === 'visio' ? '?mode=visio' : ''}`);
 		} catch (e) {
 			submitting = false;
 			showError(e);
@@ -105,7 +130,7 @@
 			Prépare ton prochain entretien
 		</h1>
 		<p class="mt-2 text-[15px] text-[#55716d]">
-			Colle l'offre, ajoute ton CV, choisis ton recruteur virtuel — l'entretien s'adapte à toi.
+			Colle l'offre, ajoute ton CV, choisis qui sera en face de toi : l'entretien s'adapte à ton profil.
 		</p>
 	</div>
 
@@ -194,15 +219,42 @@
 		{/if}
 	</section>
 
-	<div class="mb-7">
-		<div class="mb-1 text-sm font-semibold text-teal-900">Choisis ton recruteur virtuel</div>
-		<p class="mb-3.5 text-[13px] text-[#6d8783]">La voix et le style d'entretien changent selon la persona choisie.</p>
+	<section class="mb-8">
+		<div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+			<h2 class="font-display text-[19px] font-bold text-teal-900">Qui te fait passer l'entretien ?</h2>
+			<div class="flex rounded-xl bg-[#e0ecea] p-1">
+				{#each [{ value: false, label: 'Un recruteur' }, { value: true, label: 'Un jury de deux' }] as option}
+					<button
+						type="button"
+						aria-pressed={jury === option.value}
+						on:click={() => setJury(option.value)}
+						class="min-h-11 rounded-[9px] px-5 text-sm font-semibold text-teal-900 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-teal-600"
+						class:bg-white={jury === option.value}
+					>
+						{option.label}
+					</button>
+				{/each}
+			</div>
+		</div>
+		<p class="mb-4 text-sm text-[#55716d]">
+			{jury
+				? "Deux recruteurs se partagent les questions et rebondissent sur ce que tu dis à l'autre."
+				: "Une seule personne mène tout l'entretien. Sa voix et son style changent selon ton choix."}
+		</p>
 		<div class="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
 			{#each personas as persona (persona.id)}
-				<PersonaCard {persona} selected={selectedPersona === persona.id} onSelect={(id) => (selectedPersona = id)} />
+				<PersonaCard
+					{persona}
+					selected={picked.includes(persona.id)}
+					role={!jury ? "Mène l'entretien" : picked[0] === persona.id ? "Ouvre l'entretien" : secondRole}
+					onSelect={pick}
+				/>
 			{/each}
 		</div>
-	</div>
+		<p class="mt-3.5 text-[13.5px] text-[#55716d]">
+			Ce sont des recruteurs virtuels : leurs visages ont été créés par une IA.
+		</p>
+	</section>
 
 	<div class="mb-7">
 		<h2 class="mb-1 text-sm font-semibold text-teal-900">Règle ton entretien</h2>
@@ -212,25 +264,48 @@
 		<SettingsPicker bind:settings />
 	</div>
 
-	<div class="flex flex-wrap items-center justify-between gap-3 border-t border-[#e2ede9] pt-3">
-		<div class="flex items-center gap-2 text-[13px] text-[#6d8783]">
-			<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-				<circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
-			</svg>
-			{settingOption('duration', settings.duration)?.hint}
-		</div>
-		<button
-			type="button"
-			disabled={!canSubmit}
-			on:click={start}
-			class="flex items-center gap-2 rounded-xl bg-teal-900 px-6 py-3 text-[14.5px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
-		>
-			{submitting ? 'Préparation en cours...' : "Commencer l'entretien"}
-			{#if !submitting}
-				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-					<path d="M5 12h14M13 6l6 6-6 6" />
-				</svg>
-			{/if}
-		</button>
-	</div>
+	{#if picked.length}
+		<section class="flex flex-wrap items-center gap-x-7 gap-y-5 rounded-[20px] bg-teal-100 px-6 py-6 sm:px-7">
+			<PersonaAvatar ids={picked} size={88} />
+			<div class="min-w-0 flex-1 basis-72">
+				<h2 class="font-display text-[22px] font-bold leading-tight text-teal-900">
+					{names} {jury ? "t'attendent" : "t'attend"}
+				</h2>
+				<p class="mt-1.5 text-[15px] text-teal-900">
+					{#if !jury}
+						{firstName} pose toutes les questions.
+					{:else if settings.difficulty === 'easy'}
+						{firstName} ouvre l'entretien. {secondName} écoute, puis prend le relais.
+					{:else}
+						{firstName} ouvre l'entretien. {secondName} écoute, puis te relance sur tes réponses.
+					{/if}
+				</p>
+				<p class="mt-1.5 text-sm text-[#2c5752]">
+					{submitting
+						? 'Préparation de ta première question...'
+						: hasDocuments
+							? settingOption('duration', settings.duration)?.hint
+							: "Ajoute ton CV et l'offre, en haut de la page, pour commencer."}
+				</p>
+			</div>
+			<div class="flex flex-wrap gap-2.5">
+				<button
+					type="button"
+					disabled={!canSubmit}
+					on:click={() => start('visio')}
+					class="min-h-12 rounded-xl bg-teal-900 px-6 text-[15px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
+				>
+					Commencer en visio
+				</button>
+				<button
+					type="button"
+					disabled={!canSubmit}
+					on:click={() => start('ecrit')}
+					class="min-h-12 rounded-xl border border-[#7fb5ad] bg-white px-6 text-[15px] font-semibold text-teal-900 disabled:cursor-not-allowed disabled:opacity-40"
+				>
+					Commencer à l'écrit
+				</button>
+			</div>
+		</section>
+	{/if}
 </div>

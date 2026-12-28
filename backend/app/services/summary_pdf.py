@@ -82,9 +82,9 @@ def _footer(canvas, doc):
 
 def build_summary_pdf(session: InterviewSession) -> bytes:
     summary, offer = session.summary, session.job_offer
-    persona = PERSONAS.get(session.persona, {}).get("name", session.persona)
+    recruiters = " et ".join(PERSONAS.get(p, {}).get("name", p) for p in session.personas)
     details = " · ".join(
-        _text(part) for part in (offer.company, f"avec {persona}", session.started_at.strftime("%d/%m/%Y"), settings_label(session.settings)) if part
+        _text(part) for part in (offer.company, f"avec {recruiters}", session.started_at.strftime("%d/%m/%Y"), settings_label(session.settings)) if part
     )
     story = [
         _table(
@@ -100,6 +100,20 @@ def build_summary_pdf(session: InterviewSession) -> bytes:
         Paragraph(_text(summary.overall_comment), BODY),
         Spacer(1, 12),
     ]
+    for opinion in summary.opinions:
+        persona = PERSONAS[opinion["persona"]]
+        story += [
+            CondPageBreak(35 * mm),
+            Paragraph(f"{_text(persona['name'])}, {_text(persona['title'].lower())} : {opinion['score']}/100", GOOD),
+            Paragraph(f"« {_text(opinion['quote'])} »", BODY),
+        ]
+        for label, key in (("Ce qui a plu", "liked"), ("Ce qui a manqué", "missed")):
+            if opinion[key]:
+                story.append(Paragraph(f"<b>{label} :</b> {_text(opinion[key])}", BODY))
+        story.append(Spacer(1, 10))
+    if summary.highlight:
+        title = "Ce qui les a départagés" if len(summary.opinions) > 1 else "La réponse à retravailler"
+        story += [Paragraph(title, TODO), Paragraph(_text(summary.highlight), BODY), Spacer(1, 12)]
     for title, style, points in (
         ("Points forts", GOOD, summary.strengths),
         ("À travailler", TODO, summary.improvements),

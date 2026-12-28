@@ -86,6 +86,7 @@ def _item(session: InterviewSession) -> dict:
     return {
         "id": session.id,
         "persona": session.persona,
+        "personas": session.personas,
         "job_title": session.job_offer.title,
         "company": session.job_offer.company,
         "started_at": _utc(session.started_at),
@@ -97,7 +98,7 @@ def build_dashboard(db: Session, user_id: str) -> dict:
         db.query(InterviewSession)
         .filter(InterviewSession.user_id == user_id)
         .options(joinedload(InterviewSession.job_offer), selectinload(InterviewSession.summary),
-                 selectinload(InterviewSession.settings_row))
+                 selectinload(InterviewSession.settings_row), selectinload(InterviewSession.jury_row))
         .order_by(desc(InterviewSession.started_at))
         .all()
     )
@@ -126,8 +127,8 @@ def build_dashboard(db: Session, user_id: str) -> dict:
         "in_progress": [
             {
                 **_item(s),
-                "step": min(s.current_slot_index + 1, len(s.slots)),
-                "steps": len(s.slots),
+                "step": s.step,
+                "steps": s.steps,
                 "ready_to_end": s.status == "ready_to_end",
             }
             for s in in_progress[:MAX_IN_PROGRESS]

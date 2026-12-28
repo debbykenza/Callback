@@ -29,6 +29,7 @@ def create(payload: SessionCreateIn, db: Session = Depends(get_db), current_user
             payload.job_offer_id,
             payload.persona,
             user_id=current_user.id,
+            second_persona=payload.second_persona,
             settings=payload.settings.model_dump(),
         )
     except ValueError as exc:

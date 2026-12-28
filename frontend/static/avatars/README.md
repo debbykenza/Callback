@@ -1,20 +1,22 @@
-# Avatars des personas
+# Photos des recruteurs virtuels
 
-Dépose ici une image par persona pour qu'elle apparaisse dans la tuile "visio"
-du mode vocal, à la place du rond coloré avec l'initiale :
+Pour chaque recruteur, deux fichiers au nom de son id (minuscules, sans accent) :
 
-- `claire.jpg` (ou `.jpeg` / `.png` / `.webp`)
-- `marc.jpg`
-- `lea.jpg`
-- `hugo.jpg`
+- `claire.jpg` : portrait carré, affiché en rond (256 px) ;
+- `claire-visio.jpg` : image large, affichée pendant la visio.
 
-Le nom de fichier doit correspondre exactement à l'id de la persona (en
-minuscules, sans accent). N'importe laquelle des extensions ci-dessus
-fonctionne — le frontend essaie `.jpg`, puis `.jpeg`, `.png`, `.webp` dans cet
-ordre, et retombe automatiquement sur le rond coloré + initiale si aucune
-image n'est trouvée pour une persona donnée. Pas besoin de toucher au code :
-il suffit d'ajouter les fichiers ici (`frontend/static/avatars/`) et de
-relancer `npm run dev` si le serveur tournait déjà.
+La liste des recruteurs qui ont une photo est dans `src/lib/personas.js` (`photo: true`). Sans
+photo, comme Hugo qui n'est plus proposé, le site affiche l'initiale.
 
-Une image carrée (au moins 200x200px) donne le meilleur rendu, mais toute
-image fonctionne — elle est recadrée automatiquement en cercle.
+## Origine et licence
+
+Ces visages ont été créés par une IA : ces personnes n'existent pas. Ils viennent de
+[Personified](https://allsvgicons.com/personified-free-avatars/) (paquet npm `personified` 1.0.0),
+sous la [Free Asset License](https://allsvgicons.com/free-assets-license/), et ont été recadrés ou
+retouchés pour Callback.
+
+Leur usage dans un site ou une application est permis, même commercial et sans crédit. Il est interdit de :
+
+- les présenter comme de vraies personnes (équipe, témoignages, profils). C'est pourquoi la page de
+  choix précise que ce sont des recruteurs virtuels : garde cette phrase ;
+- les redistribuer seuls, par exemple dans une banque d'images.

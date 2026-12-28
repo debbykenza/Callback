@@ -109,12 +109,12 @@ async function run(page, provider) {
 	await page.waitForSelector('text=Questions probables');
 
 	console.log("4) Selection d'une persona et des reglages...");
-	await page.click('button:has-text("Marc")');
+	await page.getByRole('button', { name: /^Marc/ }).click();
 	await page.getByText('Difficile', { exact: true }).click();
 	await page.waitForSelector("text=jusqu'à deux relances");
 
-	console.log("5) Clic sur Commencer l'entretien...");
-	await page.click('button:has-text("Commencer l\'entretien")');
+	console.log("5) Clic sur Commencer à l'écrit...");
+	await page.click('button:has-text("Commencer à l\'écrit")');
 	await page.waitForURL(/\/interview\//);
 	await page.waitForSelector('text=Je suis Marc');
 	console.log('   -> redirige vers', page.url());
@@ -138,13 +138,13 @@ async function run(page, provider) {
 		if (++count > MAX_ANSWERS) throw new Error(`Entretien toujours en cours apres ${MAX_ANSWERS} reponses.`);
 		session = await answer(page, DETAILED_ANSWER);
 	}
-	await page.waitForSelector('text=entretien est termine');
+	await page.waitForSelector('text=entretien est terminé');
 	console.log(`   -> entretien termine apres ${count} reponses detaillees`);
 
-	console.log("9) Clic sur Terminer l'entretien...");
-	await page.click('button:has-text("Terminer l\'entretien")');
+	console.log("9) Clic sur Voir le bilan...");
+	await page.click('button:has-text("Voir le bilan")');
 	await page.waitForURL(/\/summary\//);
-	for (const text of ['Fiche recapitulative', 'Points forts', 'A travailler', 'Evaluation par critere']) {
+	for (const text of ['Ce qui a plu', 'La réponse à retravailler', 'Points forts', 'À travailler', 'Évaluation par critère']) {
 		await page.waitForSelector(`text=${text}`);
 	}
 	console.log('   -> fiche recapitulative affichee');
@@ -164,8 +164,8 @@ async function run(page, provider) {
 	if (pdf.subarray(0, 5).toString() !== '%PDF-') throw new Error("Le fichier telecharge n'est pas un PDF.");
 	console.log('   -> PDF telecharge :', download.suggestedFilename());
 
-	console.log("11) Retour a l'historique...");
-	await page.click("text=Retour a l'historique");
+	console.log("11) Retour à l'historique...");
+	await page.click("text=Retour à l'historique");
 	await page.waitForURL(/\/history/);
 	await page.waitForSelector('text=Niji Nantes');
 

@@ -16,11 +16,30 @@ class OfferStructured(TypedDict):
     required_skills: list[str]
 
 
+class PanelMember(TypedDict):
+    id: str
+    name: str
+    tag: str
+    title: str
+
+
+class Opinion(TypedDict):
+    persona: str
+    score: int
+    quote: str
+    liked: str
+    missed: str
+    criteria: list[dict]
+
+
 class SummaryResult(TypedDict):
     overall_comment: str
     strengths: list[str]
     improvements: list[str]
     criteria: list[dict]
+    score: int
+    opinions: NotRequired[list[Opinion]]  # un par recruteur, si `panel` est fourni
+    highlight: NotRequired[str]  # ce qui a departage le jury, ou la reponse a retravailler
 
 
 class Exchange(TypedDict):
@@ -55,6 +74,11 @@ class MatchResult(TypedDict):
     questions: list[LikelyQuestion]
 
 
+class Colleague(TypedDict):
+    name: str
+    title: str
+
+
 class InterviewContext(TypedDict):
     """Tout ce qu'un recruteur aurait sous les yeux au moment de poser sa question."""
 
@@ -62,8 +86,11 @@ class InterviewContext(TypedDict):
     seniority: str
     offer_text: str
     cv_text: str
-    history: list[dict]  # [{"role": "assistant" | "user", "content": "..."}], du plus ancien au plus recent
+    # [{"role": "assistant" | "user", "content": "..."}], du plus ancien au plus recent. Devant un
+    # jury, "speaker" est le prenom du recruteur qui a parle.
+    history: list[dict]
     settings: NotRequired[InterviewSettings]  # DEFAULT_SETTINGS si absent (demo)
+    colleague: NotRequired[Colleague]  # l'autre membre du jury, qui a pose la derniere question
 
 
 class LLMProvider(ABC):
@@ -132,8 +159,10 @@ class LLMProvider(ABC):
         job_title: str,
         required_skills: list[str],
         settings: InterviewSettings | None = None,
+        panel: list[PanelMember] | None = None,
     ) -> SummaryResult:
-        """Genere la fiche recapitulative (points forts / a travailler / criteres notes)."""
+        """Genere la fiche recapitulative (points forts / a travailler / criteres notes), avec
+        l'avis de chaque recruteur de `panel`."""
 
     @abstractmethod
     def improve_answers(

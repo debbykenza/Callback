@@ -22,6 +22,7 @@ def list_history(db: Session = Depends(get_db), current_user: User = Depends(get
         HistoryItemOut(
             id=s.id,
             persona=s.persona,
+            personas=s.personas,
             status=s.status,
             started_at=s.started_at,
             job_title=s.job_offer.title,

@@ -1,15 +1,15 @@
 # Callback — coach d'entretien IA
 
 Simulateur d'entretien d'embauche : tu colles une offre, tu donnes ton CV, tu
-choisis une persona de recruteur, et l'IA mène un entretien qui s'adapte à tes
+choisis un recruteur virtuel ou un jury de deux, et l'IA mène un entretien qui s'adapte à tes
 réponses (relance si tu restes trop vague, question suivante sinon). À la fin,
 tu obtiens une fiche récapitulative (points forts / points à travailler /
 notes par critère), et un historique de tous tes entretiens passés.
 
 Deux modes d'entretien sont disponibles : **par écrit** (rien à configurer,
-fonctionne tout de suite avec le fournisseur `mock`), et **à l'oral** — un
-vrai échange voix-à-voix façon Siri, via l'API gratuite Google Gemini Live
-(bouton « 🎙️ Mode vocal » sur l'écran d'entretien). Voir
+fonctionne tout de suite avec le fournisseur `mock`), et **en visio** — un
+vrai échange à voix haute, via l'API gratuite Google Gemini Live
+(boutons « Commencer en visio » et « Passer en visio »). Voir
 [Le mode vocal (V2, Gemini Live)](#le-mode-vocal-v2-gemini-live) plus bas
 pour la configuration et les limites à connaître.
 
@@ -52,6 +52,12 @@ pour la configuration et les limites à connaître.
   entretien avec les mêmes CV/offre/persona/réglages.
 - **Fournisseur LLM interchangeable** : le code ne dépend d'aucun fournisseur
   en particulier (voir [Fournisseurs LLM](#fournisseurs-llm) plus bas).
+- **Jury de deux recruteurs**, à l'écrit comme en visio : ils parlent à tour de
+  rôle. Celui qui vient d'écouter ta réponse à son collègue relance ou pose la
+  question suivante, sans appel LLM de plus qu'avec un seul recruteur. Le bilan
+  donne l'avis et la note de chacun, puis ce qui les a départagés. Données dans
+  trois tables à part (`session_juries`, `message_speakers`, `summary_opinions`) :
+  une ancienne base marche sans manipulation.
 - **Mode vocal (Gemini Live)** : bascule à tout moment entre entretien écrit
   et entretien à l'oral (voix-à-voix, function calling en plein milieu de la
   conversation) — voir [Le mode vocal](#le-mode-vocal-v2-gemini-live) plus
@@ -210,11 +216,16 @@ partagent la même limite. Tests : `backend/demo_test.py` et `e2e/test_demo.mjs`
   `python dashboard_test.py`.
 - `backend/settings_test.py` : réglages d'entretien et analyse CV / offre, sur une
   base créée avant ces fonctionnalités. `python settings_test.py`.
+- `backend/jury_test.py` : jury de deux recruteurs et avis de chacun, sur une base
+  créée avant cette fonctionnalité. `python jury_test.py`.
 - `backend/account_test.py` : mot de passe oublié, changement de mot de passe et
   suppression du compte avec toutes ses données. `python account_test.py`.
 - `e2e/test_flow.mjs` : le même parcours mais dans un vrai navigateur
   (Playwright), backend + frontend lancés en même temps. Optionnel — voir les
   instructions en haut du fichier.
+- `e2e/test_jury.mjs` : le jury à l'écrit, puis la visio devant un jury et avec un
+  seul recruteur, avec un faux Gemini (`e2e/fake_voice_backend.py`) et un micro
+  simulé.
 
 Ils ont été exécutés pendant la construction de ce projet, avec succès.
 
@@ -306,27 +317,27 @@ backend FastAPI (app/services/voice_service.py)
 Gemini Live
 ```
 
-### L'effet visio (caméra + visage animé)
+### La visio
 
-Le mode vocal se présente comme un vrai appel vidéo, avec deux tuiles côte à
-côte : la persona et toi (ta propre caméra, en miroir, comme un retour vidéo
-classique). Important : **ta caméra ne sert qu'à cet affichage local** —
-l'image n'est jamais envoyée au backend ni à Gemini, seul l'audio l'est. Si
-la caméra est refusée ou absente, l'entretien continue normalement en audio
-seul (la tuile affiche juste un message à la place du flux vidéo).
+On passe d'abord par une salle d'attente : le micro est obligatoire, la caméra
+facultative. **Ta caméra ne sert qu'à l'affichage sur ton écran** : l'image n'est
+jamais envoyée au backend ni à Gemini, seul le son l'est
+(`frontend/src/lib/components/Visio.svelte`).
 
-La tuile de la persona affiche un **visage illustré animé**
-(`frontend/src/lib/components/PersonaFace.svelte`, dessiné en SVG, aucune
-image ni service externe) qui réagit en temps réel : la bouche s'ouvre et se
-ferme au rythme du volume de la voix de réponse (analysée côté navigateur
-via un `AnalyserNode` sur l'audio de sortie), les yeux clignent
-périodiquement, et le visage s'incline légèrement quand c'est toi qui parles
-(même principe, sur le volume du micro). Chaque persona a une silhouette de
-cheveux différente (`personaHairStyle()` dans `frontend/src/lib/personas.js`)
-pour rester reconnaissable d'un coup d'œil. C'est un rendu illustré/stylisé,
-pas une vidéo photoréaliste avec lip-sync — un avatar vidéo de ce niveau
-demande un service payant facturé à la minute (D-ID, HeyGen...), hors de
-portée d'un projet gratuit comme celui-ci.
+Les recruteurs apparaissent en photo. Celui qui parle est encadré, avec des barres
+qui suivent le volume de sa voix. Ces visages ont été créés par une IA, et le site
+le dit : voir `frontend/static/avatars/README.md` pour l'origine et la licence.
+
+Pendant l'appel, tu peux couper le micro ou la caméra, réécouter la dernière
+question (sans nouvel appel à Gemini), cacher le texte, raccrocher, puis reprendre
+en visio ou à l'écrit.
+
+### Deux voix pour le jury
+
+Une session Gemini Live n'a qu'une voix. Le backend ouvre donc une session par
+prise de parole : dès qu'un recruteur a fini sa question, il ouvre celle de son
+collègue, qui entend ta réponse et réagit avec sa propre voix. Ce que tu dis pendant
+l'ouverture est gardé, puis envoyé.
 
 ### Configuration
 
@@ -335,8 +346,8 @@ portée d'un projet gratuit comme celui-ci.
 2. Dans `backend/.env`, renseigne `GEMINI_API_KEY=ta-cle`.
 3. Relance le backend (`uvicorn app.main:app --reload --port 8000`) — rien
    d'autre à configurer, `google-genai` est déjà dans `requirements.txt`.
-4. Sur l'écran d'entretien, clique sur « 🎙️ Mode vocal », autorise l'accès au
-   micro dans ton navigateur, et parle normalement.
+4. Clique sur « Commencer en visio », autorise l'accès au micro dans ton
+   navigateur, rejoins la visio et parle normalement.
 
 ### Ce que ça fait
 
@@ -358,13 +369,12 @@ portée d'un projet gratuit comme celui-ci.
   récapitulative et l'historique fonctionnent donc à l'identique, que
   l'entretien se soit fait à l'oral ou à l'écrit (voire un mélange des deux
   en passant de l'un à l'autre).
-- Voix disponibles côté Gemini : `Puck`, `Charon`, `Kore`, `Fenrir`, `Aoede`
-  — une voix par persona, réglable via `GEMINI_VOICE_MAP_*` dans `.env`.
+- Une voix par recruteur (`Aoede`, `Charon`, `Kore`, `Leda`), réglable via `GEMINI_VOICE_MAP_*` dans `.env`.
 
 ### Limites connues (honnêtement)
 
 - **Pas encore essayé avec la vraie API Gemini** : `backend/voice_test.py`
-  vérifie l'accès, la reprise et les coupures avec une fausse session Gemini
+  vérifie l'accès, la reprise, les coupures et le jury avec une fausse session Gemini
   (`python voice_test.py`, sans clé ni micro). Fais un premier essai simple
   avec ta clé avant une démo ; si le comportement diffère, ajoute un
   `print(response)` dans `_forward_gemini_to_browser`
@@ -374,5 +384,7 @@ portée d'un projet gratuit comme celui-ci.
   suffisant pour un usage portfolio.
 - Google ferme chaque connexion Gemini Live au bout d'environ 10 minutes : le
   backend en rouvre une autre sans couper l'appel.
+- Devant un jury, chaque prise de parole ouvre une nouvelle session Gemini : le délai
+  réel et l'effet sur la limite gratuite restent à mesurer.
 #   C a l l b a c k  
  

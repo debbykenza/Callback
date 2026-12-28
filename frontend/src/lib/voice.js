@@ -47,6 +47,38 @@ function downsampleBuffer(buffer, inputSampleRate, outputSampleRate) {
 	return result;
 }
 
+/** Volume actuel, de 0 a 1. @param {AnalyserNode | null} analyser */
+function levelOf(analyser) {
+	if (!analyser) return 0;
+	const data = new Uint8Array(analyser.frequencyBinCount);
+	analyser.getByteTimeDomainData(data);
+	let sumSquares = 0;
+	for (let i = 0; i < data.length; i++) {
+		const v = (data[i] - 128) / 128;
+		sumSquares += v * v;
+	}
+	return Math.min(1, Math.sqrt(sumSquares / data.length) * 4);
+}
+
+/** Volume du micro avant l'appel, pour que le candidat voie qu'il marche. */
+export class MicMeter {
+	/** @param {MediaStream} stream */
+	constructor(stream) {
+		this.context = new AudioContext();
+		this.analyser = this.context.createAnalyser();
+		this.analyser.fftSize = 256;
+		this.context.createMediaStreamSource(stream).connect(this.analyser);
+	}
+
+	level() {
+		return levelOf(this.analyser);
+	}
+
+	close() {
+		this.context.close().catch(() => {});
+	}
+}
+
 /** @param {string} apiBaseUrl @param {string} sessionId */
 export function wsUrlFor(apiBaseUrl, sessionId) {
 	const url = new URL(`/ws/sessions/${sessionId}/voice`, apiBaseUrl);
@@ -57,10 +89,11 @@ export function wsUrlFor(apiBaseUrl, sessionId) {
 /**
  * @typedef {{
  *   onStatus?: (state: string) => void,
- *   onTranscript?: (t: {role: string, text: string}) => void,
+ *   onPartial?: (t: {role: string, text: string, persona: string | null}) => void,
+ *   onTranscript?: (t: {role: string, text: string, persona: string | null}) => void,
+ *   onStep?: (step: number) => void,
  *   onError?: (message: string) => void,
- *   onClose?: () => void,
- *   onVideoUnavailable?: () => void
+ *   onClose?: () => void
  * }} VoiceHandlers
  */
 export class VoiceInterview {
@@ -68,22 +101,19 @@ export class VoiceInterview {
 	 * @param {string} wsUrl
 	 * @param {string | null} token Token de connexion, envoye en premier message (un
 	 *   WebSocket natif ne peut pas envoyer de header Authorization).
+	 * @param {MediaStream} micStream Micro deja autorise. C'est la page qui l'a ouvert, et
+	 *   elle qui le ferme. La camera ne passe jamais par ici : seul le son est envoye.
 	 * @param {VoiceHandlers} handlers
-	 * @param {{video?: boolean}} [options] `video: true` (par defaut) demande aussi la
-	 *   camera pour un retour visuel de toi-meme, cote navigateur uniquement — cette
-	 *   image n'est jamais envoyee au backend ni a Gemini, seul l'audio l'est.
 	 */
-	constructor(wsUrl, token, handlers = {}, options = {}) {
+	constructor(wsUrl, token, micStream, handlers = {}) {
 		this.wsUrl = wsUrl;
 		this.token = token;
 		this.handlers = handlers;
-		this.wantVideo = options.video !== false;
+		this.mediaStream = micStream;
 		/** @type {WebSocket | null} */
 		this.ws = null;
 		/** @type {AudioContext | null} */
 		this.audioContext = null;
-		/** @type {MediaStream | null} */
-		this.mediaStream = null;
 		/** @type {MediaStreamAudioSourceNode | null} */
 		this.sourceNode = null;
 		/** @type {ScriptProcessorNode | null} */
@@ -97,21 +127,24 @@ export class VoiceInterview {
 		this.playbackTime = 0;
 		/** @type {Set<AudioBufferSourceNode>} */
 		this.playingSources = new Set();
+		/** Recruteur dont l'audio arrive ; celui qu'on entend est donne par getSpeaker(). @type {string | null} */
+		this.incomingSpeaker = null;
+		/** Ce qui est joue ou va l'etre. @type {{end: number, speaker: string | null}[]} */
+		this.schedule = [];
+		/** Derniere prise de parole d'un recruteur, pour « Répéter ». @type {{data: ArrayBuffer, speaker: string | null}[]} */
+		this.lastTurn = [];
+		this.turnEnded = false;
 		this.active = false;
 		/** true apres stop() : l'utilisateur a raccroche. */
 		this.stopped = false;
 		/** true quand le recruteur a conclu l'entretien. */
 		this.finished = false;
-		/** true si la camera a bien pu etre ouverte (false si refusee/absente). */
-		this.videoAvailable = false;
 	}
 
 	/** Se termine quand l'entretien vocal est pret ; echoue si la connexion est refusee. */
 	async start() {
-		// Le micro d'abord : s'il est refuse, aucune connexion ne reste ouverte.
 		try {
-			await this._startMic();
-			if (this.stopped) throw new Error('Appel annule.');
+			this._startMic();
 			await this._connect();
 		} catch (err) {
 			this._stopMic();
@@ -139,7 +172,7 @@ export class VoiceInterview {
 					resolve(undefined);
 				}
 				if (payload) this._onPayload(payload);
-				else if (typeof event.data !== 'string') this._playAudioChunk(event.data);
+				else if (typeof event.data !== 'string') this._onAudio(event.data);
 			};
 			ws.onclose = async () => {
 				this._stopMic();
@@ -157,22 +190,7 @@ export class VoiceInterview {
 		});
 	}
 
-	async _startMic() {
-		const wantVideo = this.wantVideo;
-		try {
-			this.mediaStream = await navigator.mediaDevices.getUserMedia(
-				wantVideo ? { audio: true, video: { width: 320, height: 240 } } : { audio: true }
-			);
-			this.videoAvailable = wantVideo && this.mediaStream.getVideoTracks().length > 0;
-		} catch (err) {
-			if (!wantVideo) throw err;
-			// Camera refusee/absente : on ne bloque pas l'entretien pour autant, on
-			// retombe sur de l'audio seul.
-			this.handlers.onVideoUnavailable?.();
-			this.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-			this.videoAvailable = false;
-		}
-
+	_startMic() {
 		this.audioContext = new AudioContext();
 		this.sourceNode = this.audioContext.createMediaStreamSource(this.mediaStream);
 
@@ -196,25 +214,12 @@ export class VoiceInterview {
 
 	/** Niveau du micro (0-1), pour animer la tuile "toi" pendant que tu parles. */
 	getInputLevel() {
-		return this._levelFromAnalyser(this.inputAnalyser);
+		return levelOf(this.inputAnalyser);
 	}
 
 	/** Niveau de l'audio de reponse (0-1), pour animer la tuile de la persona. */
 	getOutputLevel() {
-		return this._levelFromAnalyser(this.outputAnalyser);
-	}
-
-	/** @param {AnalyserNode | null} analyser */
-	_levelFromAnalyser(analyser) {
-		if (!analyser) return 0;
-		const data = new Uint8Array(analyser.frequencyBinCount);
-		analyser.getByteTimeDomainData(data);
-		let sumSquares = 0;
-		for (let i = 0; i < data.length; i++) {
-			const v = (data[i] - 128) / 128;
-			sumSquares += v * v;
-		}
-		return Math.min(1, Math.sqrt(sumSquares / data.length) * 4);
+		return levelOf(this.outputAnalyser);
 	}
 
 	_stopMic() {
@@ -229,7 +234,6 @@ export class VoiceInterview {
 		} catch {
 			/* deja deconnecte */
 		}
-		this.mediaStream?.getTracks().forEach((t) => t.stop());
 		this.audioContext?.close().catch(() => {});
 		this.audioContext = null;
 		this.inputAnalyser = null;
@@ -247,7 +251,12 @@ export class VoiceInterview {
 
 	/** @param {any} payload */
 	_onPayload(payload) {
-		if (payload.type === 'transcript') this.handlers.onTranscript?.(payload);
+		if (payload.type === 'partial') this.handlers.onPartial?.(payload);
+		else if (payload.type === 'transcript') {
+			if (payload.role === 'assistant') this.turnEnded = true;
+			this.handlers.onTranscript?.(payload);
+		} else if (payload.type === 'speaker') this.incomingSpeaker = payload.persona;
+		else if (payload.type === 'step') this.handlers.onStep?.(payload.step);
 		else if (payload.type === 'error') this.handlers.onError?.(payload.message);
 		else if (payload.type === 'status') {
 			if (payload.state === 'interrupted') this._clearPlayback();
@@ -263,7 +272,32 @@ export class VoiceInterview {
 	_clearPlayback() {
 		for (const source of this.playingSources) source.stop();
 		this.playingSources.clear();
+		this.schedule = [];
 		this.playbackTime = 0;
+	}
+
+	/** @param {ArrayBuffer} data */
+	_onAudio(data) {
+		if (this.turnEnded) {
+			this.lastTurn = [];
+			this.turnEnded = false;
+		}
+		this.lastTurn.push({ data, speaker: this.incomingSpeaker });
+		this._playAudioChunk(data, this.incomingSpeaker);
+	}
+
+	/** Rejoue la derniere prise de parole, sans rien demander au serveur. */
+	repeat() {
+		if (!this.lastTurn.length) return;
+		this._clearPlayback();
+		for (const { data, speaker } of this.lastTurn) this._playAudioChunk(data, speaker);
+	}
+
+	/** Recruteur que l'on entend en ce moment, ou null. L'audio arrive plus vite qu'il n'est joue. */
+	getSpeaker() {
+		const now = this.playbackContext?.currentTime ?? 0;
+		this.schedule = this.schedule.filter((s) => s.end > now);
+		return this.schedule.length ? this.schedule[0].speaker : null;
 	}
 
 	_playbackEnd() {
@@ -271,8 +305,8 @@ export class VoiceInterview {
 		return new Promise((resolve) => setTimeout(resolve, Math.max(0, remaining * 1000)));
 	}
 
-	/** @param {ArrayBuffer} arrayBuffer */
-	_playAudioChunk(arrayBuffer) {
+	/** @param {ArrayBuffer} arrayBuffer @param {string | null} speaker */
+	_playAudioChunk(arrayBuffer, speaker) {
 		if (!this.playbackContext) {
 			this.playbackContext = new AudioContext({ sampleRate: OUTPUT_SAMPLE_RATE });
 			this.playbackTime = this.playbackContext.currentTime;
@@ -297,6 +331,7 @@ export class VoiceInterview {
 		this.playingSources.add(source);
 		source.start(startAt);
 		this.playbackTime = startAt + buffer.duration;
+		this.schedule.push({ end: this.playbackTime, speaker });
 	}
 
 	/**

@@ -67,11 +67,13 @@ class JobOffer(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
+# "retired" : n'est plus propose, mais les anciens entretiens l'utilisent encore.
 PERSONAS = {
-    "claire": {"name": "Claire", "tag": "Bienveillante, structuree"},
-    "marc": {"name": "Marc", "tag": "Direct, technique"},
-    "lea": {"name": "Lea", "tag": "Style RH, comportemental"},
-    "hugo": {"name": "Hugo", "tag": "Startup, decontracte"},
+    "claire": {"name": "Claire", "tag": "Bienveillante, structurée", "title": "Ressources humaines"},
+    "marc": {"name": "Marc", "tag": "Direct, technique", "title": "Responsable technique"},
+    "lea": {"name": "Léa", "tag": "Style RH, comportemental", "title": "Chargée de recrutement"},
+    "jade": {"name": "Jade", "tag": "Startup, décontractée", "title": "Cofondatrice"},
+    "hugo": {"name": "Hugo", "tag": "Startup, décontracté", "title": "Cofondateur", "retired": True},
 }
 
 
@@ -100,11 +102,30 @@ class InterviewSession(Base):
     summary: Mapped["InterviewSummary | None"] = relationship(back_populates="session", cascade="all, delete-orphan", uselist=False)
     answer_review: Mapped["AnswerReview | None"] = relationship(back_populates="session", cascade="all, delete-orphan", uselist=False)
     settings_row: Mapped["SessionSettings | None"] = relationship(cascade="all, delete-orphan", uselist=False)
+    jury_row: Mapped["SessionJury | None"] = relationship(cascade="all, delete-orphan", uselist=False)
 
     @property
     def settings(self) -> InterviewSettings:
         row = self.settings_row
         return {key: getattr(row, key) for key in DEFAULT_SETTINGS} if row else {**DEFAULT_SETTINGS}
+
+    @property
+    def personas(self) -> list[str]:
+        """Un recruteur, ou les deux membres du jury, celui qui ouvre l'entretien en premier."""
+        return [self.persona, self.jury_row.second_persona] if self.jury_row else [self.persona]
+
+    @property
+    def job_title(self) -> str:
+        return self.job_offer.title
+
+    @property
+    def step(self) -> int:
+        """Numero de la question en cours, a partir de 1."""
+        return min(self.current_slot_index + 1, len(self.slots))
+
+    @property
+    def steps(self) -> int:
+        return len(self.slots)
 
 
 class SessionSettings(Base):
@@ -118,6 +139,16 @@ class SessionSettings(Base):
     difficulty: Mapped[str] = mapped_column(String)
     focus: Mapped[str] = mapped_column(String)
     language: Mapped[str] = mapped_column(String)
+
+
+class SessionJury(Base):
+    """Second recruteur d'un entretien devant un jury ; pas de ligne pour un entretien a un seul
+    recruteur. Table a part pour la meme raison que SessionSettings."""
+
+    __tablename__ = "session_juries"
+
+    session_id: Mapped[str] = mapped_column(ForeignKey("interview_sessions.id"), primary_key=True)
+    second_persona: Mapped[str] = mapped_column(String)
 
 
 class CVOfferMatch(Base):
@@ -147,6 +178,23 @@ class Message(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     session: Mapped["InterviewSession"] = relationship(back_populates="messages")
+    speaker_row: Mapped["MessageSpeaker | None"] = relationship(cascade="all, delete-orphan", uselist=False, lazy="joined")
+
+    @property
+    def persona(self) -> str | None:
+        """Recruteur qui parle ; None pour le candidat."""
+        if self.role != "assistant":
+            return None
+        return self.speaker_row.persona if self.speaker_row else self.session.persona
+
+
+class MessageSpeaker(Base):
+    """Membre du jury qui a dit un message. Sans ligne, c'est le recruteur de l'entretien."""
+
+    __tablename__ = "message_speakers"
+
+    message_id: Mapped[str] = mapped_column(ForeignKey("messages.id"), primary_key=True)
+    persona: Mapped[str] = mapped_column(String)
 
 
 class InterviewSummary(Base):
@@ -163,6 +211,27 @@ class InterviewSummary(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     session: Mapped["InterviewSession"] = relationship(back_populates="summary")
+    opinions_row: Mapped["SummaryOpinions | None"] = relationship(cascade="all, delete-orphan", uselist=False)
+
+    @property
+    def opinions(self) -> list[dict]:
+        return self.opinions_row.items if self.opinions_row else []
+
+    @property
+    def highlight(self) -> str:
+        return self.opinions_row.highlight if self.opinions_row else ""
+
+
+class SummaryOpinions(Base):
+    """Avis de chaque recruteur sur l'entretien. Les fiches plus anciennes n'en ont pas."""
+
+    __tablename__ = "summary_opinions"
+
+    summary_id: Mapped[str] = mapped_column(ForeignKey("interview_summaries.id"), primary_key=True)
+    # [{"persona": ..., "score": ..., "quote": ..., "liked": ..., "missed": ..., "criteria": [{"label", "value"}]}]
+    items: Mapped[list] = mapped_column(JSON, default=list)
+    # Jury : ce qui a departage les deux recruteurs. Un seul recruteur : la reponse a retravailler.
+    highlight: Mapped[str] = mapped_column(Text, default="")
 
 
 class AnswerReview(Base):

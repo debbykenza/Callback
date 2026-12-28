@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     gemini_voice_map_claire: str = "Aoede"
     gemini_voice_map_marc: str = "Charon"
     gemini_voice_map_lea: str = "Kore"
+    gemini_voice_map_jade: str = "Leda"
     gemini_voice_map_hugo: str = "Puck"
 
     # Demo sans compte : nombre de demos avec IA par 24 h (3 appels chacune). Au-dela, la demo
@@ -67,6 +68,7 @@ class Settings(BaseSettings):
             "claire": self.gemini_voice_map_claire,
             "marc": self.gemini_voice_map_marc,
             "lea": self.gemini_voice_map_lea,
+            "jade": self.gemini_voice_map_jade,
             "hugo": self.gemini_voice_map_hugo,
         }.get(persona, "Aoede")
 

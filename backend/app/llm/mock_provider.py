@@ -25,6 +25,7 @@ from app.llm.base import (
     MatchResult,
     SkillMatch,
     OfferStructured,
+    PanelMember,
     SummaryResult,
 )
 from app.llm.prompts import SUMMARY_CRITERIA
@@ -172,8 +173,10 @@ class MockLLMProvider(LLMProvider):
         asked = " ".join(m["content"] for m in context["history"] if m["role"] == "assistant")
         job = self._job_label(job_title)
         if is_opening:
+            colleague = context.get("colleague")
+            beside = f", et voici {colleague['name']}, {_lower_first(colleague['title'])}" if colleague else ""
             return (
-                f"Bonjour, merci de prendre le temps. Je suis {persona_name}. Peux-tu commencer par te "
+                f"Bonjour, merci de prendre le temps. Je suis {persona_name}{beside}. Peux-tu commencer par te "
                 f"presenter et me dire ce qui, dans ton parcours, t'amene vers le poste {job} ?"
             )
         if is_closing:
@@ -186,8 +189,10 @@ class MockLLMProvider(LLMProvider):
     ) -> str:
         job = self._job_label(job_title).replace("« ", "“").replace(" »", "”")
         if is_opening:
+            colleague = context.get("colleague")
+            beside = f", and this is {colleague['name']}, who will also be asking you questions" if colleague else ""
             return (
-                f"Hello, thank you for your time. I'm {persona_name}. Could you introduce yourself and tell me "
+                f"Hello, thank you for your time. I'm {persona_name}{beside}. Could you introduce yourself and tell me "
                 f"what in your background brings you to the {job} position?"
             )
         if is_closing:
@@ -341,6 +346,7 @@ class MockLLMProvider(LLMProvider):
         job_title: str,
         required_skills: list[str],
         settings: InterviewSettings | None = None,
+        panel: list[PanelMember] | None = None,
     ) -> SummaryResult:
         user_answers = [m for m in transcript if m["role"] == "user"]
         followups_asked = sum(1 for m in transcript if m["role"] == "assistant" and m.get("is_followup"))
@@ -379,7 +385,59 @@ class MockLLMProvider(LLMProvider):
                 {"label": SUMMARY_CRITERIA[2], "value": followup_handling},
             ],
             "score": score,
+            **self._opinions(transcript, panel or [], clarity, structure, followup_handling, score),
         }
+
+    @staticmethod
+    def _opinions(
+        transcript: list[dict], panel: list[PanelMember], clarity: int, structure: int, followups: int, score: int
+    ) -> dict:
+        """Le mock ne comprend pas les reponses : il cite la plus longue, et celle qui a appele une relance."""
+        answers = [m["content"] for m in transcript if m["role"] == "user"]
+        if not panel or not answers:
+            return {}
+        best = shorten(max(answers, key=len), 110)
+        weak = next(
+            (
+                shorten(before["content"], 110).rstrip(".")
+                for before, after in zip(transcript, transcript[1:])
+                if before["role"] == "user" and after["role"] == "assistant" and after.get("is_followup")
+            ),
+            "",
+        )
+        opinions = [
+            {
+                "persona": panel[0]["id"],
+                "score": round((clarity + structure) / 2) if len(panel) > 1 else score,
+                "quote": "Le discours est clair, et je vois le lien avec le poste.",
+                "liked": f"Tu as pris le temps d'expliquer : « {best} »",
+                "missed": "Dis plus tôt ce que tu cherches dans ce poste, et pourquoi chez nous.",
+                "criteria": [{"label": "Communication", "value": clarity}, {"label": "Structure", "value": structure}],
+            }
+        ]
+        if len(panel) > 1:
+            opinions.append(
+                {
+                    "persona": panel[1]["id"],
+                    "score": round((followups + structure) / 2) if weak else followups,
+                    "quote": "J'ai dû demander des précisions." if weak else "Les réponses vont assez vite au concret.",
+                    "liked": f"Cette réponse donne de quoi creuser : « {best} »",
+                    "missed": (
+                        f"« {weak} » ne me suffit pas : il me faut un exemple et un résultat."
+                        if weak
+                        else "Ajoute un résultat chiffré quand tu en as un."
+                    ),
+                    "criteria": [{"label": "Précision des réponses", "value": followups}],
+                }
+            )
+        names = " et ".join(m["name"] for m in panel)
+        if weak:
+            highlight = f"Ta réponse « {weak} ». Donne tout de suite le contexte, ce que tu as fait, puis le résultat."
+        elif len(panel) > 1:
+            highlight = f"{names} sont d'accord : tes réponses étaient assez concrètes pour se passer de relance."
+        else:
+            highlight = f"« {best} » : c'est ta réponse la plus complète. Ajoute-lui un résultat chiffré si tu en as un."
+        return {"opinions": opinions, "highlight": highlight}
 
     def improve_answers(
         self, questions: list[AnsweredQuestion], cv_text: str, job_title: str, language: Language = "fr"

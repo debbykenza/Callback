@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { listHistory, retrySession } from '$lib/api.js';
-	import { personaColor, personaInitial } from '$lib/personas.js';
+	import PersonaAvatar from '$lib/components/PersonaAvatar.svelte';
 	import ProgressChart from '$lib/components/ProgressChart.svelte';
 	import { settingsLabel } from '$lib/settings.js';
 	import ScoreBadge from '$lib/components/ScoreBadge.svelte';
@@ -111,12 +111,7 @@
 						class="flex items-center gap-3 rounded-xl border-[1.5px] bg-white p-3.5 text-left"
 						style="border-color:{selected?.id === s.id ? '#0d9488' : '#dde9e7'}"
 					>
-						<div
-							class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-display text-[13px] font-semibold text-white"
-							style="background:{personaColor(s.persona)}"
-						>
-							{personaInitial(s.persona)}
-						</div>
+						<PersonaAvatar ids={s.personas} size={40} />
 						<div class="min-w-0 flex-1">
 							<div class="truncate text-sm font-semibold text-teal-900">{s.job_title}</div>
 							<div class="mt-0.5 text-[12.5px] text-[#6d8783]">

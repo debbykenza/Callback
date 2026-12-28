@@ -127,10 +127,10 @@
 
 			<div style="background: var(--bg-raised); border: 1px solid var(--line); border-radius: 12px; padding: 28px;">
 				<span class="mono" style="font-size: 12px; color: var(--teal);">03</span>
-				<h3 style="font-size: 17px; margin: 12px 0 10px;">Mode vocal, façon visio</h3>
+				<h3 style="font-size: 17px; margin: 12px 0 10px;">En visio, seul ou devant un jury</h3>
 				<p style="font-size: 14px; color: var(--ink-soft); line-height: 1.6;">
-					Un échange voix-à-voix en temps réel, un visage animé qui réagit à la conversation, et ta caméra en retour
-					vidéo local &mdash; jamais envoyée ni enregistrée.
+					Un échange à voix haute avec un recruteur, ou deux qui se relaient et rebondissent sur tes réponses.
+					Ta caméra reste dans ton navigateur : jamais envoyée ni enregistrée.
 				</p>
 			</div>
 
@@ -163,9 +163,9 @@
 
 				<div style="display: flex; flex-direction: column; align-items: flex-start; gap: 16px;">
 					<div class="roadmap-node"><span class="mono" style="color: var(--teal); font-weight: 700; font-size: 14px;">02</span></div>
-					<h3 style="font-size: 18px;">Choisis ta persona et ton mode</h3>
+					<h3 style="font-size: 18px;">Choisis qui sera en face de toi</h3>
 					<p style="font-size: 14px; color: var(--ink-soft); line-height: 1.6;">
-						À l'écrit ou à l'oral, façon visio avec ta caméra en retour local, parmi plusieurs personas de recruteur.
+						Un recruteur ou un jury de deux, parmi quatre recruteurs virtuels, à l'écrit ou en visio.
 					</p>
 				</div>
 

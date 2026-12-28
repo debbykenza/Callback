@@ -4,8 +4,10 @@
 	import { goto } from '$app/navigation';
 	import { getAnswerReview, getSession, getSummary, getSummaryPdf, listHistory, listPersonas, retrySession } from '$lib/api.js';
 	import { auth } from '$lib/auth.js';
-	import { personaColor, personaInitial } from '$lib/personas.js';
+	import { personaNames, verdictTitle } from '$lib/personas.js';
 	import { settingsLabel } from '$lib/settings.js';
+	import OpinionCard from '$lib/components/OpinionCard.svelte';
+	import PersonaAvatar from '$lib/components/PersonaAvatar.svelte';
 	import ScoreBadge from '$lib/components/ScoreBadge.svelte';
 	import ScoreBar from '$lib/components/ScoreBar.svelte';
 
@@ -17,7 +19,7 @@
 	let summary = null;
 	/** @type {any} */
 	let historyItem = null;
-	/** @type {{id: string, name: string, tag: string}[]} */
+	/** @type {import('$lib/personas.js').Persona[]} */
 	let personas = [];
 	/** @type {string | null} */
 	let error = null;
@@ -39,7 +41,10 @@
 
 	$: userInitial = ($auth.user?.name?.trim()?.[0] || $auth.user?.email?.[0] || '?').toUpperCase();
 
-	$: personaMeta = personas.find((p) => p.id === session?.persona);
+	$: jury = session?.personas.length > 1;
+	$: names = session ? personaNames(session.personas, personas) : '';
+	// Les fiches d'avant n'ont pas d'avis par recruteur.
+	$: opinions = summary?.opinions ?? [];
 
 	onMount(async () => {
 		try {
@@ -128,7 +133,7 @@
 	}
 </script>
 
-<div class="mx-auto max-w-3xl px-6 py-10">
+<div class="mx-auto px-5 py-10 sm:px-6 {jury ? 'max-w-[960px]' : 'max-w-3xl'}">
 	{#if error}
 		<div class="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>
 	{/if}
@@ -138,20 +143,22 @@
 
 	{#if session && summary}
 		<div class="mb-5 flex items-start gap-3.5">
-			<a href="/history" class="mt-1 text-[#5b7d78]" aria-label="Retour a l'historique">
+			<a href="/history" class="mt-1 text-[#5b7d78]" aria-label="Retour à l'historique">
 				<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
 					<path d="M19 12H5M11 6l-6 6 6 6" />
 				</svg>
 			</a>
 			<div class="min-w-0 flex-1">
-				<h1 class="font-display text-2xl font-bold text-teal-900">Fiche recapitulative</h1>
+				<h1 class="font-display text-[28px] font-bold leading-tight text-teal-900">
+					{opinions.length ? verdictTitle(opinions, personas) : 'Fiche récapitulative'}
+				</h1>
 				<div class="mt-1 text-[13.5px] text-[#6d8783]">
-					{historyItem?.job_title ?? ''} · avec {personaMeta?.name ?? session.persona}{settingsLabel(session.settings) ? ` · ${settingsLabel(session.settings)}` : ''}
+					{session.job_title} · avec {names}{settingsLabel(session.settings) ? ` · ${settingsLabel(session.settings)}` : ''}
 				</div>
 				<div class="mt-2 flex flex-wrap items-center gap-2 text-[13px] text-[#5b7d78]">
 					<ScoreBadge score={summary.score} />
 					<span>
-						sur 100{#if previousScore != null}, contre {previousScore} à ton entretien précédent pour ce poste{/if}
+						sur 100{jury ? ' pour le jury' : ''}{#if previousScore != null}, contre {previousScore} à ton entretien précédent pour ce poste{/if}
 					</span>
 				</div>
 			</div>
@@ -175,7 +182,7 @@
 				class="shrink-0 border-b-2 px-1 py-3 text-sm font-semibold"
 				style="border-color:{tab === 'resume' ? '#0d9488' : 'transparent'}; color:{tab === 'resume' ? '#0b3d3a' : '#6d8783'}"
 			>
-				Resume
+				Résumé
 			</button>
 			<button
 				type="button"
@@ -196,6 +203,20 @@
 		</div>
 
 		{#if tab === 'resume'}
+			{#if opinions.length}
+				<div class="mb-4 flex flex-wrap gap-4">
+					{#each opinions as opinion (opinion.persona)}
+						<OpinionCard {opinion} persona={personas.find((p) => p.id === opinion.persona)} />
+					{/each}
+				</div>
+				{#if summary.highlight}
+					<section class="mb-8 rounded-[20px] bg-teal-900 px-6 py-5 text-white">
+						<h2 class="font-display text-xl font-bold">{jury ? 'Ce qui les a départagés' : 'La réponse à retravailler'}</h2>
+						<p class="mt-2 max-w-[68ch] text-base leading-relaxed">{summary.highlight}</p>
+					</section>
+				{/if}
+				<h2 class="mb-3 font-display text-xl font-bold text-teal-900">En détail</h2>
+			{/if}
 			<div class="mb-5 rounded-2xl border border-[#dde9e7] bg-white p-6 text-sm leading-relaxed text-[#334f4b]">
 				{summary.overall_comment}
 			</div>
@@ -220,7 +241,7 @@
 						<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#c2661f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 							<path d="M12 9v4" /><path d="M12 17h.01" /><path d="M10.3 3.9 1.9 18a2 2 0 0 0 1.7 3h16.8a2 2 0 0 0 1.7-3L14.7 3.9a2 2 0 0 0-3.4 0Z" />
 						</svg>
-						<span class="text-sm font-semibold text-[#8a4415]">A travailler</span>
+						<span class="text-sm font-semibold text-[#8a4415]">À travailler</span>
 					</div>
 					<div class="flex flex-col gap-3">
 						{#each summary.improvements as s}
@@ -231,7 +252,7 @@
 			</div>
 
 			<div class="mb-7 rounded-2xl border border-[#dde9e7] bg-white p-6">
-				<div class="mb-4 text-sm font-semibold text-teal-900">Evaluation par critere</div>
+				<div class="mb-4 text-sm font-semibold text-teal-900">Évaluation par critère</div>
 				<div class="flex flex-col gap-4">
 					{#each summary.criteria as c}
 						<ScoreBar label={c.label} value={c.value} />
@@ -294,26 +315,36 @@
 			<div class="mb-7 flex flex-col gap-4 rounded-2xl border border-[#dde9e7] bg-white p-6">
 				{#each session.messages as message}
 					<div class="flex gap-2.5" class:flex-row-reverse={message.role === 'user'}>
-						<div
-							class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold"
-							style={message.role === 'assistant'
-								? `background:${personaColor(session.persona)}; color:white`
-								: 'background:#ccfbf1; color:#0b3d3a'}
-						>
-							{message.role === 'assistant' ? personaInitial(personaMeta?.name ?? session.persona) : userInitial}
+						{#if message.role === 'assistant'}
+							<PersonaAvatar ids={[message.persona]} size={32} />
+						{:else}
+							<div
+								aria-hidden="true"
+								class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-teal-100 text-xs font-bold text-teal-900"
+							>
+								{userInitial}
+							</div>
+						{/if}
+						<div class="max-w-[85%] text-[13.5px] leading-relaxed text-[#334f4b]">
+							{#if jury && message.role === 'assistant'}
+								<div class="font-semibold text-teal-900">{personaNames([message.persona], personas)}</div>
+							{/if}
+							{message.content}
 						</div>
-						<div class="max-w-[85%] text-[13.5px] leading-relaxed text-[#334f4b]">{message.content}</div>
 					</div>
 				{/each}
 			</div>
 		{/if}
 
-		<div class="flex items-center justify-end gap-3 pt-1.5">
+		<div class="flex flex-wrap items-center justify-end gap-3 pt-1.5">
 			<a
 				href="/history"
 				class="rounded-xl border border-[#cfe0dc] bg-white px-6 py-3 text-sm font-semibold text-[#3f5c57]"
 			>
-				Retour a l'historique
+				Retour à l'historique
+			</a>
+			<a href="/" class="rounded-xl border border-[#cfe0dc] bg-white px-6 py-3 text-sm font-semibold text-[#3f5c57]">
+				{jury ? 'Changer de jury' : 'Changer de recruteur'}
 			</a>
 			<button
 				type="button"
@@ -324,7 +355,7 @@
 				<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
 					<path d="M4 4v5h5" /><path d="M20 20v-5h-5" /><path d="M5.5 9a7 7 0 0 1 12-3.5L20 8" /><path d="M18.5 15a7 7 0 0 1-12 3.5L4 16" />
 				</svg>
-				{retrying ? 'Preparation...' : "Retenter l'entretien"}
+				{retrying ? 'Préparation...' : jury ? 'Retenter devant ce jury' : `Retenter avec ${names}`}
 			</button>
 		</div>
 	{:else if !error}

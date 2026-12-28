@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { getDashboard, retrySession } from '$lib/api.js';
 	import { auth } from '$lib/auth.js';
-	import { personaColor, personaInitial } from '$lib/personas.js';
+	import PersonaAvatar from '$lib/components/PersonaAvatar.svelte';
 	import DashboardStats from '$lib/components/DashboardStats.svelte';
 	import ExampleDashboard from '$lib/components/ExampleDashboard.svelte';
 
@@ -116,13 +116,7 @@
 				<ul class="mt-2 divide-y divide-[#cfe6e1]">
 					{#each data.in_progress as s (s.id)}
 						<li class="flex flex-wrap items-center gap-3 py-3 last:pb-0">
-							<div
-								class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-display text-[13px] font-semibold text-white"
-								style="background:{personaColor(s.persona)}"
-								aria-hidden="true"
-							>
-								{personaInitial(s.persona)}
-							</div>
+							<PersonaAvatar ids={s.personas} size={40} />
 							<div class="min-w-0 flex-1 basis-40">
 								<div class="truncate text-sm font-semibold text-teal-900">{s.job_title}</div>
 								<div class="mt-0.5 text-[13px] text-[#45605c]">

@@ -2,7 +2,8 @@
 	import { onMount, tick } from 'svelte';
 	import { getDemo, startDemo, answerDemo } from '$lib/api.js';
 	import { auth } from '$lib/auth.js';
-	import { personaColor, personaInitial } from '$lib/personas.js';
+	import { personaInitial } from '$lib/personas.js';
+	import PersonaAvatar from '$lib/components/PersonaAvatar.svelte';
 	import ScoreBar from '$lib/components/ScoreBar.svelte';
 
 	/** @type {any} */
@@ -28,7 +29,6 @@
 	/** @type {HTMLTextAreaElement} */
 	let inputEl;
 
-	$: color = demo ? personaColor(demo.persona.id) : '';
 	$: questionNumber = demo ? Math.min(answered + 1, demo.question_count) : 1;
 
 	async function load() {
@@ -168,9 +168,7 @@
 				<div class="flex h-[calc(100dvh-140px)] min-h-[420px] flex-col">
 					<div class="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-[#dde9e7] bg-white px-4 py-3">
 						<div class="flex items-center gap-3">
-							<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-display text-sm font-semibold text-white" style="background:{color}">
-								{personaInitial(demo.persona.name)}
-							</div>
+							<PersonaAvatar ids={[demo.persona.id]} size={44} />
 							<div>
 								<div class="text-sm font-semibold text-teal-900">{demo.persona.name}</div>
 								<div class="text-xs text-[#5b7d78]">Recruteuse virtuelle, {demo.company}</div>
@@ -188,12 +186,13 @@
 					<div bind:this={scrollEl} aria-live="polite" class="flex-1 space-y-4 overflow-y-auto rounded-2xl border border-[#dde9e7] bg-white p-4 sm:p-5">
 						{#each messages as message}
 							<div class="flex gap-2.5" class:flex-row-reverse={message.role === 'user'}>
-								<div
-									class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold"
-									style={message.role === 'assistant' ? `background:${color}; color:white` : 'background:#ccfbf1; color:#0b3d3a'}
-								>
-									{personaInitial(message.role === 'assistant' ? demo.persona.name : demo.candidate)}
-								</div>
+								{#if message.role === 'assistant'}
+									<PersonaAvatar ids={[demo.persona.id]} size={32} />
+								{:else}
+									<div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-teal-100 text-xs font-bold text-teal-900">
+										{personaInitial(demo.candidate)}
+									</div>
+								{/if}
 								<div
 									class="max-w-[82%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed"
 									class:bg-[#f0fdfa]={message.role === 'assistant'}

@@ -18,6 +18,7 @@ from app.llm.base import (
     LLMProvider,
     MatchResult,
     OfferStructured,
+    PanelMember,
     SummaryResult,
 )
 from app.llm.json_utils import parse_json_response
@@ -114,22 +115,10 @@ class OllamaLLMProvider(LLMProvider):
         job_title: str,
         required_skills: list[str],
         settings: InterviewSettings | None = None,
+        panel: list[PanelMember] | None = None,
     ) -> SummaryResult:
-        transcript_text = "\n".join(f"{m['role']}: {m['content']}" for m in transcript)
-        data = self._chat_json(
-            "Tu es coach d'entretien. A partir du transcript fourni, renvoie un JSON avec les cles "
-            '"overall_comment" (2-3 phrases), "strengths" (liste de 2-3 points forts precis), '
-            '"improvements" (liste de 2-3 points a travailler precis), "criteria" (liste de 3 objets '
-            f'{{"label", "value"}} avec value entre 0 et 100, et pour label exactement : {prompts.CRITERIA_LIST}) et "score" (entier 0-100, moyenne ponderee).',
-            f"{prompts.summary_note(settings)}Poste : {job_title}\nCompetences attendues : {', '.join(required_skills)}\n\nTranscript :\n{transcript_text}",
-        )
-        return {
-            "overall_comment": data.get("overall_comment", ""),
-            "strengths": data.get("strengths", []),
-            "improvements": data.get("improvements", []),
-            "criteria": data.get("criteria", []),
-            "score": int(data.get("score", 0)),
-        }
+        system, user = prompts.summary_prompt(transcript, job_title, required_skills, settings, panel)
+        return prompts.parse_summary(self._chat_json(system, user), panel)
 
     def improve_answers(
         self, questions: list[AnsweredQuestion], cv_text: str, job_title: str, language: Language = "fr"

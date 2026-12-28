@@ -56,7 +56,8 @@ def health():
 
 @app.get("/api/personas")
 def list_personas():
-    return [{"id": pid, **meta} for pid, meta in PERSONAS.items()]
+    """"retired" : a ne plus proposer, mais encore utile pour afficher d'anciens entretiens."""
+    return [{"id": pid, "retired": False, **meta} for pid, meta in PERSONAS.items()]
 
 
 app.include_router(auth.router)

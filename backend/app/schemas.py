@@ -112,11 +112,13 @@ class SessionCreateIn(BaseModel):
     cv_id: str
     job_offer_id: str
     persona: str
+    second_persona: str | None = None  # entretien devant un jury de deux
     settings: SettingsModel = SettingsModel()
 
 
 class MessageOut(BaseModel):
     role: str
+    persona: str | None  # recruteur qui parle ; None pour le candidat
     content: str
     is_followup: bool
     created_at: datetime
@@ -127,7 +129,11 @@ class MessageOut(BaseModel):
 class SessionOut(BaseModel):
     id: str
     persona: str
+    personas: list[str]
+    job_title: str
     status: str
+    step: int
+    steps: int
     cv_id: str
     job_offer_id: str
     settings: SettingsModel
@@ -145,12 +151,23 @@ class CriterionOut(BaseModel):
     value: int
 
 
+class OpinionOut(BaseModel):
+    persona: str
+    score: int
+    quote: str
+    liked: str
+    missed: str
+    criteria: list[CriterionOut]
+
+
 class SummaryOut(BaseModel):
     overall_comment: str
     strengths: list[str]
     improvements: list[str]
     criteria: list[CriterionOut]
     score: int
+    opinions: list[OpinionOut]
+    highlight: str
 
     model_config = {"from_attributes": True}
 
@@ -175,6 +192,7 @@ class AnswerReviewOut(BaseModel):
 class HistoryItemOut(BaseModel):
     id: str
     persona: str
+    personas: list[str]
     status: str
     started_at: datetime
     job_title: str
@@ -187,6 +205,7 @@ class HistoryItemOut(BaseModel):
 class DashboardSessionOut(BaseModel):
     id: str
     persona: str
+    personas: list[str]
     job_title: str
     company: str
     started_at: datetime
