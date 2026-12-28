@@ -5,7 +5,20 @@ Utilise httpx directement (pas de dependance au SDK openai) pour rester leger.
 
 import httpx
 
-from app.llm.base import CVStructured, EmbeddingProvider, LLMProvider, OfferStructured, SummaryResult
+from app.interview_options import InterviewSettings, Language
+from app.llm import prompts
+from app.llm.base import (
+    AnsweredQuestion,
+    CVStructured,
+    EmbeddingProvider,
+    ImprovedAnswer,
+    InterviewContext,
+    LLMProvider,
+    MatchResult,
+    OfferStructured,
+    PanelMember,
+    SummaryResult,
+)
 from app.llm.json_utils import parse_json_response
 
 API_BASE = "https://api.openai.com/v1"
@@ -38,26 +51,24 @@ class OpenAILLMProvider(LLMProvider):
         return parse_json_response(text)
 
     def extract_cv_structured(self, raw_text: str) -> CVStructured:
-        data = self._chat_json(
-            "Tu extrais les informations cles d'un CV. Renvoie un JSON avec les cles "
-            '"skills" (liste de competences techniques) et "experiences" (liste de '
-            "phrases courtes decrivant les projets/experiences marquants).",
-            raw_text[:6000],
-        )
-        return {"skills": data.get("skills", []), "experiences": data.get("experiences", [])}
+        data = self._chat_json(prompts.EXTRACT_CV, raw_text[:6000])
+        return {
+            "skills": prompts.clean_list(data.get("skills")),
+            "experiences": prompts.clean_list(data.get("experiences")),
+        }
 
     def extract_offer_structured(self, raw_text: str) -> OfferStructured:
-        data = self._chat_json(
-            "Tu extrais les informations cles d'une offre d'emploi. Renvoie un JSON avec "
-            'les cles "title", "company", "seniority" et "required_skills" (liste).',
-            raw_text[:6000],
-        )
+        data = self._chat_json(prompts.EXTRACT_OFFER, raw_text[:6000])
         return {
-            "title": data.get("title", "Poste"),
-            "company": data.get("company", "Entreprise"),
-            "seniority": data.get("seniority", "Non precise"),
-            "required_skills": data.get("required_skills", []),
+            "title": data.get("title") or "Poste",
+            "company": data.get("company") or "Entreprise",
+            "seniority": data.get("seniority") or "Non precise",
+            "required_skills": prompts.clean_list(data.get("required_skills")),
         }
+
+    def analyze_match(self, skills: list[str], cv_text: str, offer_text: str, job_title: str) -> MatchResult:
+        data = self._chat_json(prompts.MATCH, prompts.match_input(skills, cv_text, offer_text, job_title))
+        return prompts.parse_match(data, len(skills))
 
     def generate_question(
         self,
@@ -68,52 +79,53 @@ class OpenAILLMProvider(LLMProvider):
         job_title: str,
         is_opening: bool,
         is_closing: bool,
+        context: InterviewContext,
     ) -> str:
-        system = (
-            f"Tu es {persona_name}, une recruteuse/recruteur virtuel de style '{persona_tag}' qui mene "
-            f"un entretien d'embauche pour le poste de {job_title}. Pose UNE seule question, "
-            "naturelle et concise, sans preambule."
+        system, user = prompts.question_prompt(
+            persona_name, persona_tag, skill, cv_context, job_title, is_opening, is_closing, context
         )
-        if is_opening:
-            user = "Pose la question d'ouverture d'entretien (presentation du candidat)."
-        elif is_closing:
-            user = "Pose la question de cloture d'entretien (motivation pour le poste)."
-        else:
-            user = (
-                f"Pose une question qui evalue la competence '{skill}', en t'appuyant si pertinent "
-                f"sur cet extrait du CV du candidat : {cv_context[:400]}"
-            )
         return self._chat(system, user).strip()
 
-    def assess_specificity(self, answer: str) -> bool:
-        data = self._chat_json(
-            "Tu evalues si une reponse d'entretien est assez concrete (exemple precis, contexte, "
-            'resultat) ou trop vague/generique. Renvoie {"specific": true} ou {"specific": false}.',
-            answer,
-        )
-        return bool(data.get("specific", True))
-
-    def generate_followup(self, persona_name: str, skill: str, previous_question: str) -> str:
-        system = f"Tu es {persona_name}, en entretien d'embauche. La reponse precedente etait trop vague."
-        user = f"Relance le candidat pour obtenir un exemple concret lie a '{skill}', en une phrase naturelle."
+    def generate_followup(
+        self,
+        persona_name: str,
+        skill: str,
+        previous_question: str,
+        answer: str,
+        job_title: str,
+        context: InterviewContext,
+    ) -> str:
+        system, user = prompts.followup_prompt(persona_name, skill, previous_question, answer, job_title, context)
         return self._chat(system, user).strip()
 
-    def generate_summary(self, transcript: list[dict], job_title: str, required_skills: list[str]) -> SummaryResult:
-        transcript_text = "\n".join(f"{m['role']}: {m['content']}" for m in transcript)
-        data = self._chat_json(
-            "Tu es coach d'entretien. A partir du transcript fourni, renvoie un JSON avec les cles "
-            '"overall_comment" (2-3 phrases), "strengths" (liste de 2-3 points forts precis), '
-            '"improvements" (liste de 2-3 points a travailler precis), "criteria" (liste de 3 objets '
-            '{"label", "value"} avec value entre 0 et 100) et "score" (entier 0-100, moyenne ponderee).',
-            f"Poste : {job_title}\nCompetences attendues : {', '.join(required_skills)}\n\nTranscript :\n{transcript_text}",
-        )
-        return {
-            "overall_comment": data.get("overall_comment", ""),
-            "strengths": data.get("strengths", []),
-            "improvements": data.get("improvements", []),
-            "criteria": data.get("criteria", []),
-            "score": int(data.get("score", 0)),
-        }
+    def follow_up_if_vague(
+        self,
+        persona_name: str,
+        skill: str,
+        previous_question: str,
+        answer: str,
+        job_title: str,
+        context: InterviewContext,
+    ) -> str:
+        system, user = prompts.vague_check_prompt(persona_name, skill, previous_question, answer, job_title, context)
+        return prompts.parse_vague_check(self._chat_json(system, user))
+
+    def generate_summary(
+        self,
+        transcript: list[dict],
+        job_title: str,
+        required_skills: list[str],
+        settings: InterviewSettings | None = None,
+        panel: list[PanelMember] | None = None,
+    ) -> SummaryResult:
+        system, user = prompts.summary_prompt(transcript, job_title, required_skills, settings, panel)
+        return prompts.parse_summary(self._chat_json(system, user), panel)
+
+    def improve_answers(
+        self, questions: list[AnsweredQuestion], cv_text: str, job_title: str, language: Language = "fr"
+    ) -> list[ImprovedAnswer]:
+        data = self._chat_json(prompts.improve_system(language), prompts.improve_input(questions, cv_text, job_title))
+        return prompts.parse_improved(data, len(questions))
 
 
 class OpenAIEmbeddingProvider(EmbeddingProvider):

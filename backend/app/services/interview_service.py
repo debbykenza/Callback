@@ -1,38 +1,177 @@
 """Coeur de la logique d'entretien : enchainement des questions par 'slot' de
 competence, relances adaptatives quand une reponse est trop vague, et RAG leger
 (retrieval d'un extrait pertinent du CV pour ancrer chaque question).
+
+Chaque question recoit aussi le texte de l'offre, celui du CV et l'echange deja eu
+(voir InterviewContext) : c'est ce qui permet de rebondir sur les reponses.
 """
 
 from sqlalchemy.orm import Session
 
+from app.interview_options import (
+    DEFAULT_SETTINGS,
+    HR_THEMES,
+    MAX_FOLLOWUPS,
+    MAX_MIXED_SKILLS,
+    MOTIVATION_THEMES,
+    SUBJECT_COUNT,
+    TECHNICAL_THEMES,
+    InterviewSettings,
+)
+from app.llm.base import InterviewContext
 from app.llm.factory import get_embedding_provider, get_llm_provider
-from app.models import PERSONAS, CV, CVChunk, InterviewSession, JobOffer, Message
+from app.llm.text_match import looks_like_list, mentions, stems
+from app.models import (
+    PERSONAS,
+    CV,
+    CVChunk,
+    CVOfferMatch,
+    InterviewSession,
+    JobOffer,
+    Message,
+    MessageSpeaker,
+    SessionJury,
+    SessionSettings,
+)
+from app.services.match_service import find_match
 from app.services.similarity import most_similar
 
 OPENING = "__opening__"
 CLOSING = "__closing__"
-MAX_SKILL_SLOTS = 3
+END_MESSAGES = {
+    "fr": "Merci pour tes réponses, on s'arrête là. Tu peux terminer l'entretien pour voir ta fiche récapitulative.",
+    "en": "Thank you for your answers, that's all for today. You can now end the interview to see your summary.",
+}
+JURY_END_MESSAGES = {
+    "fr": "Merci pour tes réponses. {colleague} et moi avons ce qu'il nous faut : notre bilan est prêt.",
+    "en": "Thank you for your answers. {colleague} and I have everything we need: our summary is ready.",
+}
+# Valeurs mises par l'extraction quand l'offre ne nomme pas l'entreprise.
+COMPANY_PLACEHOLDERS = {"Entreprise", "Entreprise non precisee"}
 
 
-def _build_slots(job_offer: JobOffer) -> list[str]:
-    skills = job_offer.required_skills[:MAX_SKILL_SLOTS] or ["ton parcours"]
-    return [OPENING, *skills, CLOSING]
+def _build_slots(
+    job_offer: JobOffer, cv: CV, settings: InterviewSettings, match: CVOfferMatch | None = None
+) -> list[str]:
+    """Choisit les sujets a aborder, selon la duree et le type d'entretien. Si l'offre ne donne pas
+    assez de competences, des sujets generaux completent."""
+    count = SUBJECT_COUNT[settings["duration"]]
+    if settings["focus"] == "hr":
+        subjects = [*HR_THEMES]
+    elif settings["focus"] == "motivation":
+        subjects = [*MOTIVATION_THEMES]
+    elif settings["focus"] == "technical":
+        subjects = [*_pick_skills(job_offer, cv, count, match), *TECHNICAL_THEMES]
+    else:
+        subjects = [*_pick_skills(job_offer, cv, min(count, MAX_MIXED_SKILLS), match), *HR_THEMES]
+    return [OPENING, *list(dict.fromkeys(subjects))[:count], CLOSING]
+
+
+def _pick_skills(job_offer: JobOffer, cv: CV, count: int, match: CVOfferMatch | None) -> list[str]:
+    """Les competences les plus importantes de l'offre, dont une que le CV ne montre pas (s'il y
+    en a une), car c'est la-dessus qu'un recruteur creuserait."""
+    skills = list(dict.fromkeys(job_offer.required_skills or []))
+    cv_text = f"{cv.raw_text}\n{' '.join((cv.structured or {}).get('skills') or [])}"
+    # L'analyse CV / offre, si elle a ete faite, juge mieux qu'une recherche de mots.
+    status = {item["skill"]: item["status"] for item in (match.skills if match else [])}
+    gaps = [s for s in skills if (status[s] == "missing" if s in status else not mentions(cv_text, s))]
+    chosen = skills[:count]
+    if gaps and not any(s in gaps for s in chosen):
+        chosen[-1] = gaps[0]
+    return chosen
+
+
+def followups_done(session: InterviewSession) -> int:
+    """Nombre de relances deja faites sur la question en cours."""
+    if not session.awaiting_followup:
+        return 0
+    asked = [m.is_followup for m in session.messages if m.role == "assistant"]
+    count = 0
+    while count < len(asked) and asked[-1 - count]:
+        count += 1
+    return max(1, count)  # une question reposee a l'oral n'est pas marquee comme relance
+
+
+def next_speaker(personas: list[str], last_speaker: str | None) -> str:
+    """Les membres d'un jury parlent a tour de role : celui qui vient d'ecouter la reponse a son
+    collegue relance ou pose la question suivante."""
+    if last_speaker is None or len(personas) == 1:
+        return personas[0]
+    return personas[1] if last_speaker == personas[0] else personas[0]
+
+
+def colleague_of(personas: list[str], speaker: str) -> str | None:
+    return next((p for p in personas if p != speaker), None)
+
+
+def new_message(session: InterviewSession, content: str, speaker: str | None, is_followup: bool = False) -> Message:
+    """Message d'un recruteur, ou du candidat si `speaker` est None."""
+    message = Message(
+        session_id=session.id, role="assistant" if speaker else "user", content=content, is_followup=is_followup
+    )
+    if speaker and len(session.personas) > 1:
+        message.speaker_row = MessageSpeaker(persona=speaker)
+    return message
 
 
 def _retrieve_cv_context(db: Session, cv_id: str, skill: str) -> str:
+    """Extrait du CV le plus proche de `skill`, ou "" si rien ne s'y rapporte.
+
+    Une experience qui cite la competence passe avant la proximite des embeddings, et une
+    simple liste de competences ne sert que s'il n'y a rien d'autre."""
     chunks = db.query(CVChunk).filter(CVChunk.cv_id == cv_id).all()
     if not chunks:
         return ""
     embedder = get_embedding_provider()
+
+    matching = [c for c in chunks if mentions(c.content, skill)]
+    narrative = [c for c in matching if not looks_like_list(c.content)]
+    candidates = narrative or matching
+    if not candidates and not embedder.semantic:
+        wanted = stems(skill)
+        candidates = [c for c in chunks if len(wanted & stems(c.content)) >= 2]
+        if not candidates:
+            return ""
+    if not candidates:
+        candidates = [c for c in chunks if not looks_like_list(c.content)] or chunks
+    if len(candidates) == 1:
+        return candidates[0].content
+
     query_vec = embedder.embed(skill)
-    candidates = [(c.content, c.embedding) for c in chunks]
-    top = most_similar(query_vec, candidates, top_k=1)
+    top = most_similar(query_vec, [(c.content, c.embedding) for c in candidates], top_k=1)
     return top[0] if top else ""
 
 
-def create_session(db: Session, cv_id: str, job_offer_id: str, persona: str, user_id: str) -> InterviewSession:
-    if persona not in PERSONAS:
-        raise ValueError(f"Persona inconnue : {persona}")
+def _build_context(
+    job_offer: JobOffer, cv: CV, history: list[dict], settings: InterviewSettings, colleague: str | None
+) -> InterviewContext:
+    context: InterviewContext = {
+        "company": "" if job_offer.company in COMPANY_PLACEHOLDERS else job_offer.company,
+        "seniority": job_offer.seniority,
+        "offer_text": job_offer.raw_text,
+        "cv_text": cv.raw_text,
+        "history": history,
+        "settings": settings,
+    }
+    if colleague:
+        context["colleague"] = {"name": PERSONAS[colleague]["name"], "title": PERSONAS[colleague]["title"]}
+    return context
+
+
+def create_session(
+    db: Session,
+    cv_id: str,
+    job_offer_id: str,
+    persona: str,
+    user_id: str,
+    settings: InterviewSettings = DEFAULT_SETTINGS,
+    second_persona: str | None = None,
+) -> InterviewSession:
+    for chosen in (persona, second_persona):
+        if chosen is not None and chosen not in PERSONAS:
+            raise ValueError(f"Persona inconnue : {chosen}")
+    if second_persona == persona:
+        raise ValueError("Choisis deux recruteurs différents pour ton jury.")
 
     cv = db.get(CV, cv_id)
     job_offer = db.get(JobOffer, job_offer_id)
@@ -41,7 +180,7 @@ def create_session(db: Session, cv_id: str, job_offer_id: str, persona: str, use
     if cv.user_id != user_id or job_offer.user_id != user_id:
         raise ValueError("CV ou offre introuvable.")
 
-    slots = _build_slots(job_offer)
+    slots = _build_slots(job_offer, cv, settings, find_match(db, cv_id, job_offer_id))
     session = InterviewSession(
         user_id=user_id,
         cv_id=cv_id,
@@ -50,6 +189,8 @@ def create_session(db: Session, cv_id: str, job_offer_id: str, persona: str, use
         slots=slots,
         current_slot_index=0,
         status="active",
+        settings_row=SessionSettings(**settings),
+        jury_row=SessionJury(second_persona=second_persona) if second_persona else None,
     )
     db.add(session)
     db.flush()
@@ -64,11 +205,24 @@ def create_session(db: Session, cv_id: str, job_offer_id: str, persona: str, use
         job_title=job_offer.title,
         is_opening=True,
         is_closing=False,
+        context=_build_context(job_offer, cv, history=[], settings=settings, colleague=second_persona),
     )
-    db.add(Message(session_id=session.id, role="assistant", content=question, is_followup=False))
+    db.add(new_message(session, question, persona))
     db.commit()
     db.refresh(session)
     return session
+
+
+def history_of(session: InterviewSession) -> list[dict]:
+    """Echange pour le modele ; devant un jury, chaque question porte le prenom de qui l'a posee."""
+    jury = len(session.personas) > 1
+    history = []
+    for m in session.messages:
+        item = {"role": m.role, "content": m.content, "is_followup": m.is_followup}
+        if jury and m.persona:
+            item["speaker"] = PERSONAS[m.persona]["name"]
+        history.append(item)
+    return history
 
 
 def submit_answer(db: Session, session: InterviewSession, content: str) -> InterviewSession:
@@ -76,45 +230,59 @@ def submit_answer(db: Session, session: InterviewSession, content: str) -> Inter
         raise ValueError("Cet entretien est deja termine.")
 
     llm = get_llm_provider()
-    persona_meta = PERSONAS[session.persona]
+    settings = session.settings
+    last_speaker = next((m.persona for m in reversed(session.messages) if m.role == "assistant"), None)
+    speaker = next_speaker(session.personas, last_speaker)
+    colleague = colleague_of(session.personas, speaker)
+    persona_meta = PERSONAS[speaker]
     job_offer = db.get(JobOffer, session.job_offer_id)
+    cv = db.get(CV, session.cv_id)
 
-    db.add(Message(session_id=session.id, role="user", content=content, is_followup=False))
+    history = history_of(session)
+    previous_question = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
+    history.append({"role": "user", "content": content})
+    context = _build_context(job_offer, cv, history, settings, colleague)
+
+    db.add(new_message(session, content, speaker=None))
 
     current_skill = session.slots[session.current_slot_index]
     needs_check = current_skill not in (OPENING, CLOSING)
 
-    if needs_check and not session.awaiting_followup:
-        specific_enough = llm.assess_specificity(content)
-        if not specific_enough:
-            followup = llm.generate_followup(persona_meta["name"], current_skill, previous_question="")
+    if needs_check and followups_done(session) < MAX_FOLLOWUPS[settings["difficulty"]]:
+        followup = llm.follow_up_if_vague(
+            persona_name=persona_meta["name"],
+            skill=current_skill,
+            previous_question=previous_question,
+            answer=content,
+            job_title=job_offer.title,
+            context=context,
+        )
+        if followup:
             session.awaiting_followup = True
-            db.add(Message(session_id=session.id, role="assistant", content=followup, is_followup=True))
+            db.add(new_message(session, followup, speaker, is_followup=True))
             db.commit()
             db.refresh(session)
             return session
 
-    # La reponse est jugee assez concrete (ou c'etait deja une relance) : on avance.
+    # La reponse est jugee assez concrete (ou il n'y a plus de relance possible) : on avance.
     session.awaiting_followup = False
     session.current_slot_index += 1
 
     if session.current_slot_index >= len(session.slots):
         session.status = "ready_to_end"
-        db.add(
-            Message(
-                session_id=session.id,
-                role="assistant",
-                content="Merci pour tes reponses, on s'arrete la. Tu peux terminer l'entretien pour voir ta fiche recapitulative.",
-                is_followup=False,
-            )
+        goodbye = (
+            JURY_END_MESSAGES[settings["language"]].format(colleague=PERSONAS[colleague]["name"])
+            if colleague
+            else END_MESSAGES[settings["language"]]
         )
+        db.add(new_message(session, goodbye, speaker))
         db.commit()
         db.refresh(session)
         return session
 
     next_skill = session.slots[session.current_slot_index]
     is_closing = next_skill == CLOSING
-    cv_context = "" if is_closing else _retrieve_cv_context(db, session.cv_id, next_skill)
+    cv_context = "" if is_closing or next_skill in MOTIVATION_THEMES else _retrieve_cv_context(db, session.cv_id, next_skill)
 
     question = llm.generate_question(
         persona_name=persona_meta["name"],
@@ -124,13 +292,22 @@ def submit_answer(db: Session, session: InterviewSession, content: str) -> Inter
         job_title=job_offer.title,
         is_opening=False,
         is_closing=is_closing,
+        context=context,
     )
-    db.add(Message(session_id=session.id, role="assistant", content=question, is_followup=False))
+    db.add(new_message(session, question, speaker))
     db.commit()
     db.refresh(session)
     return session
 
 
 def clone_session(db: Session, session: InterviewSession) -> InterviewSession:
-    """Utilise pour 'Retenter l'entretien' : meme CV / offre / persona, nouvelle session vierge."""
-    return create_session(db, session.cv_id, session.job_offer_id, session.persona, user_id=session.user_id)
+    """Utilise pour 'Retenter l'entretien' : meme CV / offre / recruteurs / reglages, nouvelle session vierge."""
+    return create_session(
+        db,
+        session.cv_id,
+        session.job_offer_id,
+        session.persona,
+        user_id=session.user_id,
+        settings=session.settings,
+        second_persona=colleague_of(session.personas, session.persona),
+    )

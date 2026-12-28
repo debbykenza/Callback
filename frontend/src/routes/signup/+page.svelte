@@ -43,7 +43,7 @@
 
 <div class="flex min-h-screen items-center justify-center bg-[#f7fbfa] px-6 py-12">
 	<div class="w-full max-w-sm">
-		<a href="/landing" class="mb-8 flex items-center justify-center gap-2">
+		<a href="/" class="mb-8 flex items-center justify-center gap-2">
 			<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 				<path d="M4 4v5h5" /><path d="M5.5 9a7 7 0 1 1 1.4 7.5" />
 			</svg>
@@ -114,6 +114,10 @@
 				>
 					{submitting ? 'Creation en cours...' : 'Creer un compte gratuit'}
 				</button>
+				<p class="text-center text-[12.5px] leading-relaxed text-[#6d8783]">
+					Ton CV et tes réponses sont transmis à une IA pour préparer l'entretien.
+					<a href="/privacy" class="font-semibold text-teal-700">En savoir plus</a>
+				</p>
 			</form>
 		</div>
 

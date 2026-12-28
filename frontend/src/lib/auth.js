@@ -4,7 +4,7 @@ import { browser } from '$app/environment';
 const STORAGE_KEY = 'callback_auth';
 
 /** @typedef {{ id: string, email: string, name: string }} AuthUser */
-/** @typedef {{ token: string | null, user: AuthUser | null }} AuthState */
+/** @typedef {{ token: string | null, user: AuthUser | null, expired?: boolean }} AuthState */
 
 /** @returns {AuthState} */
 function readStored() {
@@ -45,6 +45,10 @@ function createAuthStore() {
 		},
 		clear() {
 			persist({ token: null, user: null });
+		},
+		/** Session refusee par le backend : la garde du layout mene au login, qui l'explique. */
+		expire() {
+			persist({ token: null, user: null, expired: true });
 		}
 	};
 }

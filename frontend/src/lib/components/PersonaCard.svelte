@@ -1,33 +1,28 @@
 <script>
-	import { personaColor, personaInitial } from '$lib/personas.js';
+	import PersonaAvatar from './PersonaAvatar.svelte';
 
-	/** @type {{id: string, name: string, tag: string}} */
+	/** @type {import('$lib/personas.js').Persona} */
 	export let persona;
 	/** @type {boolean} */
 	export let selected = false;
+	/** Ce que ce recruteur fera pendant l'entretien, s'il est choisi. */
+	export let role = '';
 	/** @type {(id: string) => void} */
 	export let onSelect;
 </script>
 
 <button
 	type="button"
+	aria-pressed={selected}
 	on:click={() => onSelect(persona.id)}
-	class="flex items-center gap-3 rounded-xl border-[1.5px] bg-white p-3.5 text-left transition-colors"
-	style="border-color: {selected ? '#0d9488' : '#dde9e7'}"
+	class="flex items-center gap-3 rounded-[14px] border-2 bg-white p-3.5 text-left transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-teal-600 {selected
+		? 'border-teal-600'
+		: 'border-[#dde9e7] hover:border-[#a9c5c0]'}"
 >
-	<div
-		class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-display text-sm font-semibold text-white"
-		style="background:{personaColor(persona.id)}"
-	>
-		{personaInitial(persona.name)}
-	</div>
-	<div class="min-w-0 flex-1">
-		<div class="text-sm font-semibold text-teal-900">{persona.name}</div>
-		<div class="mt-0.5 text-xs text-[#6d8783]">{persona.tag}</div>
-	</div>
-	{#if selected}
-		<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0">
-			<circle cx="12" cy="12" r="9" /><path d="m8.5 12.5 2.5 2.5 4.5-5" />
-		</svg>
-	{/if}
+	<PersonaAvatar ids={[persona.id]} size={56} />
+	<span class="min-w-0 flex-1">
+		<span class="block text-[15px] font-semibold text-teal-900">{persona.name}</span>
+		<span class="block text-[13px] text-[#55716d]">{persona.tag}</span>
+		<span class="block min-h-5 text-[13px] font-semibold text-teal-700">{selected ? role : ''}</span>
+	</span>
 </button>

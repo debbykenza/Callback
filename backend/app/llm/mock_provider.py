@@ -9,55 +9,147 @@ reponses generees par un modele.
 import hashlib
 import re
 
-from app.llm.base import CVStructured, EmbeddingProvider, LLMProvider, OfferStructured, SummaryResult
+from app.interview_options import (
+    DEFAULT_SETTINGS,
+    THEME_QUESTIONS,
+    InterviewSettings,
+    Language,
+)
+from app.llm.base import (
+    AnsweredQuestion,
+    CVStructured,
+    EmbeddingProvider,
+    ImprovedAnswer,
+    InterviewContext,
+    LLMProvider,
+    MatchResult,
+    SkillMatch,
+    OfferStructured,
+    PanelMember,
+    SummaryResult,
+)
+from app.llm.prompts import SUMMARY_CRITERIA
+from app.llm.text_match import (
+    find_skills,
+    is_known_skill,
+    looks_like_list,
+    mentions,
+    shorten,
+    split_sentences,
+    strip_accents,
+)
 
-KNOWN_SKILLS = [
-    "React", "Remix", "Vue", "Svelte", "SvelteKit", "TypeScript", "JavaScript",
-    "Python", "FastAPI", "Django", "Flask", "PHP", "Laravel", "Java", "Spring Boot",
-    "C#", ".NET", "PostgreSQL", "MySQL", "SQL", "Docker", "Kubernetes", "AWS",
-    "GCP", "Azure", "Git", "CI/CD", "GraphQL", "REST", "Node.js", "MongoDB",
-    "Redis", "Figma", "Machine Learning", "IA", "LLM", "Ollama", "n8n", "Linux",
-    "HTML", "CSS", "Tailwind",
-]
+MAX_REQUIRED = 6
+MAX_EXPERIENCES = 12
+_BULLET = re.compile(r"^\s*[-•*–·]\s*(.+)$")
+_MISSION_HEADING = re.compile(r"\b(missions?|responsabilites?|activites|role|taches)\b", re.IGNORECASE)
+# Ajoute aux questions selon la difficulte : le mock ne sait pas en ecrire de plus dures.
+_DIFFICULTY_HINTS = {
+    "fr": {"easy": " Un exemple simple suffit.", "hard": " Sois précis sur tes choix et leurs limites."},
+    "en": {"easy": " A simple example is enough.", "hard": " Be precise about your choices and their limits."},
+}
+_CONTACT = re.compile(r"@|https?://|www\.|(?:\d[ .]?){9,}")
 
 
-def _find_skills(text: str) -> list[str]:
-    found = []
-    lowered = text.lower()
-    for skill in KNOWN_SKILLS:
-        if skill.lower() in lowered:
-            found.append(skill)
-    return found or ["fullstack web"]
+def _find_missions(offer_text: str) -> list[str]:
+    """Missions listees par l'offre : puces sous un titre « Missions », ou commencant par un verbe."""
+    missions = []
+    under_heading = False
+    for line in re.sub(r"\n[ \t]+(?=[a-zà-ÿ])", " ", offer_text).splitlines():
+        if not line.strip():
+            continue
+        bullet = _BULLET.match(line)
+        if bullet is None:
+            under_heading = len(line) < 60 and bool(_MISSION_HEADING.search(strip_accents(line)))
+            continue
+        text = bullet.group(1).strip().rstrip(".;,")
+        first_word = strip_accents(text.split()[0]).lower() if text else ""
+        if len(text.split()) >= 3 and (under_heading or re.fullmatch(r"[a-z]{2,}(er|ir|dre|ire|tre)", first_word)):
+            missions.append(shorten(text, 110))
+    return missions
+
+
+def _find_seniority(title: str, text: str) -> str:
+    for source in (title, text):
+        plain = strip_accents(source).lower()
+        # Un CDI qui accepte « une premiere experience (stage ou alternance) » n'est pas un stage.
+        permanent = source is text and re.search(r"\bcdi\b", plain)
+        for pattern, label in (
+            (r"stage|stagiaire", "Stage"),
+            (r"alternance|alternante?|apprentissage", "Alternance"),
+            (r"junior|debutante?", "Junior"),
+            (r"senior|confirmee?", "Senior"),
+        ):
+            if permanent and label in ("Stage", "Alternance"):
+                continue
+            if re.search(rf"\b(?:{pattern})\b", plain):
+                return label
+    return "Non precise"
+
+
+def _find_experiences(cv_text: str) -> list[str]:
+    sentences = [s for s in split_sentences(cv_text) if len(s) > 40 and not _CONTACT.search(s)]
+    return sentences[:MAX_EXPERIENCES] or [cv_text[:200]]
+
+
+def _lower_first(text: str) -> str:
+    return text[:1].lower() + text[1:] if text[1:2].islower() else text
 
 
 class MockLLMProvider(LLMProvider):
     def extract_cv_structured(self, raw_text: str) -> CVStructured:
-        skills = _find_skills(raw_text)
-        lines = [ln.strip() for ln in re.split(r"[\n\.]", raw_text) if len(ln.strip()) > 40]
-        experiences = lines[:6] or [raw_text[:200]]
-        return {"skills": skills, "experiences": experiences}
+        return {"skills": find_skills(raw_text), "experiences": _find_experiences(raw_text)}
 
     def extract_offer_structured(self, raw_text: str) -> OfferStructured:
         lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
         title = lines[0] if lines else "Poste non precise"
-        company = lines[1] if len(lines) > 1 else "Entreprise non precisee"
-        lowered = raw_text.lower()
-        if "stage" in lowered:
-            seniority = "Stage"
-        elif "alternance" in lowered:
-            seniority = "Alternance"
-        elif "junior" in lowered:
-            seniority = "Junior"
-        elif "senior" in lowered:
-            seniority = "Senior"
-        else:
-            seniority = "Non precise"
+        company = lines[1] if len(lines) > 1 and len(lines[1]) <= 60 and lines[1][-1] not in ".:," else ""
+        # Les missions completent les competences reconnues : une offre hors du catalogue
+        # (metier non technique, outil rare) donne quand meme des questions qui lui sont propres.
+        skills = find_skills(raw_text)[:MAX_REQUIRED]
+        missions = [m for m in _find_missions(raw_text) if not any(mentions(m, s) for s in skills)]
+        required = (skills + missions)[:MAX_REQUIRED]
         return {
             "title": title[:120],
-            "company": company[:120],
-            "seniority": seniority,
-            "required_skills": _find_skills(raw_text)[:6],
+            "company": company or "Entreprise non precisee",
+            "seniority": _find_seniority(title, raw_text),
+            "required_skills": required,
         }
+
+    def analyze_match(self, skills: list[str], cv_text: str, offer_text: str, job_title: str) -> MatchResult:
+        sentences = _find_experiences(cv_text)
+        results: list[SkillMatch] = []
+        questions = []
+        order = {"missing": 0, "partial": 1, "covered": 2}
+        for skill in skills:
+            proof = next((s for s in sentences if mentions(s, skill) and not looks_like_list(s)), "")
+            if proof:
+                results.append({
+                    "status": "covered", "evidence": shorten(proof),
+                    "advice": "Prépare cet exemple : le contexte, ce que tu as fait, et un résultat chiffré.",
+                })
+                expects = "Un exemple vécu, avec ton rôle exact et le résultat obtenu."
+            elif mentions(cv_text, skill):
+                results.append({
+                    "status": "partial", "evidence": "",
+                    "advice": "Ton CV la cite sans la détailler : prépare une expérience précise qui la montre.",
+                })
+                expects = "Une expérience concrète, car ton CV cite cette compétence sans la détailler."
+            else:
+                results.append({
+                    "status": "missing", "evidence": "",
+                    "advice": "Dis-le simplement, puis cite l'expérience la plus proche et comment tu te formerais.",
+                })
+                expects = "Une réponse honnête sur ce manque, et ce que tu ferais pour le combler."
+            question = self._skill_question(skill, proof, {"offer_text": offer_text, "cv_text": cv_text}, [], "")
+            questions.append((order[results[-1]["status"]], {"question": question, "advice": expects}))
+        # Les manques d'abord : c'est la-dessus qu'un recruteur insiste.
+        questions.sort(key=lambda item: item[0])
+        motivation = {
+            "question": f"Qu'est-ce qui t'attire dans le poste {self._job_label(job_title)} ?",
+            "advice": "Un lien précis entre l'offre et ton projet, plutôt qu'un compliment général.",
+        }
+        return {"skills": results, "questions": [*(q for _, q in questions[:4]), motivation]}
 
     def generate_question(
         self,
@@ -68,35 +160,194 @@ class MockLLMProvider(LLMProvider):
         job_title: str,
         is_opening: bool,
         is_closing: bool,
+        context: InterviewContext,
     ) -> str:
+        settings = context.get("settings") or DEFAULT_SETTINGS
+        language = settings["language"]
+        hint = "" if is_opening or is_closing else _DIFFICULTY_HINTS[language].get(settings["difficulty"], "")
+        if not is_opening and not is_closing and skill in THEME_QUESTIONS:
+            return THEME_QUESTIONS[skill][language == "en"] + hint
+        if language == "en":
+            return self._english_question(persona_name, skill, job_title, is_opening, is_closing, context) + hint
+        answers = [m["content"] for m in context["history"] if m["role"] == "user"]
+        asked = " ".join(m["content"] for m in context["history"] if m["role"] == "assistant")
+        job = self._job_label(job_title)
         if is_opening:
+            colleague = context.get("colleague")
+            beside = f", et voici {colleague['name']}, {_lower_first(colleague['title'])}" if colleague else ""
             return (
-                f"Bonjour, merci de prendre le temps. Je suis {persona_name}. "
-                "Peux-tu commencer par te presenter et me parler rapidement de ton parcours ?"
+                f"Bonjour, merci de prendre le temps. Je suis {persona_name}{beside}. Peux-tu commencer par te "
+                f"presenter et me dire ce qui, dans ton parcours, t'amene vers le poste {job} ?"
             )
         if is_closing:
-            return f"Pour finir, qu'est-ce qui t'attire particulierement dans le poste de {job_title} ?"
+            return self._closing_question(job, context, asked)
 
-        if cv_context:
+        return self._skill_question(skill, cv_context, context, answers, asked) + hint
+
+    def _english_question(
+        self, persona_name: str, skill: str, job_title: str, is_opening: bool, is_closing: bool, context: InterviewContext
+    ) -> str:
+        job = self._job_label(job_title).replace("« ", "“").replace(" »", "”")
+        if is_opening:
+            colleague = context.get("colleague")
+            beside = f", and this is {colleague['name']}, who will also be asking you questions" if colleague else ""
             return (
-                f"Tu mentionnes une experience en lien avec {skill}. Peux-tu revenir en detail "
-                f"sur ce que tu as fait concretement, en t'appuyant par exemple sur « {cv_context[:140]}... » ?"
+                f"Hello, thank you for your time. I'm {persona_name}{beside}. Could you introduce yourself and tell me "
+                f"what in your background brings you to the {job} position?"
             )
-        return f"Peux-tu me parler d'une experience concrete ou tu as utilise {skill} ?"
-
-    def assess_specificity(self, answer: str) -> bool:
-        words = answer.strip().split()
-        has_digit = any(ch.isdigit() for ch in answer)
-        has_marker = any(m in answer.lower() for m in ["j'ai", "nous avons", "nous avions", "nous avons du", "resultat"])
-        return len(words) >= 22 or (has_digit and has_marker)
-
-    def generate_followup(self, persona_name: str, skill: str, previous_question: str) -> str:
+        if is_closing:
+            where = f" at {context['company']}" if context["company"] else ""
+            return f"One last question: what attracts you most to the {job} position{where}?"
+        topic = skill if is_known_skill(skill) else f"“{skill}”"
+        if mentions(context["cv_text"], skill):
+            return f"This job requires {topic}, and your CV mentions it. Which experience shows it best, and what exactly did you do?"
         return (
-            f"Peux-tu donner un exemple plus concret ? Un cas precis lie a {skill}, "
-            "avec si possible un resultat ou un chiffre a l'appui."
+            f"This job requires {topic}, and I can't find it in your CV. What similar experience do you have, "
+            "and how would you get up to speed?"
         )
 
-    def generate_summary(self, transcript: list[dict], job_title: str, required_skills: list[str]) -> SummaryResult:
+    def _skill_question(self, skill: str, cv_context: str, context: dict, answers: list[str], asked: str) -> str:
+        # Le candidat en a deja parle : on rebondit sur ses mots plutot que de repartir de zero.
+        said = self._already_said(skill, answers, asked)
+        if said:
+            return (
+                f"Tout à l'heure, tu disais « {shorten(said)} ». Sur {self._topic(skill)}, quelle a été "
+                "la principale difficulté, et comment l'as-tu résolue ?"
+            )
+
+        if not is_known_skill(skill) and len(skill.split()) > 3:
+            question = f"Ce poste demande notamment de « {_lower_first(skill)} »."
+            if cv_context:
+                return (
+                    f"{question} Ton CV indique « {shorten(cv_context)} » : qu'est-ce que cette "
+                    "expérience t'a appris d'utile pour cette mission ?"
+                )
+            if "quelque chose de comparable" not in asked:
+                return f"{question} Raconte-moi une situation où tu as fait quelque chose de comparable."
+            return f"{question} Comment t'y prendrais-tu concrètement pendant tes premières semaines ?"
+
+        mission = self._offer_sentence(skill, context["offer_text"])
+        topic = self._topic(skill)
+        need = f"L'offre précise « {shorten(mission)} »." if mission else f"Ce poste demande {topic}."
+        if cv_context and mentions(cv_context, skill) and not looks_like_list(cv_context):
+            return (
+                f"{need} Dans ton CV, je lis « {shorten(cv_context)} » : quel était ton rôle exact, "
+                f"et qu'as-tu fait précisément en lien avec {topic} ?"
+            )
+        if mentions(context["cv_text"], skill):
+            return (
+                f"{need} Tu cites {topic} dans ton CV, sans détailler : quelle expérience "
+                "l'illustre le mieux, et qu'y as-tu fait concrètement ?"
+            )
+        return (
+            f"{need} Je ne vois pas {topic} dans ton CV : quelle expérience proche peux-tu mobiliser, "
+            "et comment t'y prendrais-tu pour être à l'aise rapidement ?"
+        )
+
+    @staticmethod
+    def _topic(skill: str) -> str:
+        is_name = is_known_skill(skill) and any(ch.isupper() for ch in skill)
+        return skill if is_name else f"« {_lower_first(skill)} »"
+
+    @staticmethod
+    def _job_label(job_title: str) -> str:
+        title = re.sub(r"\s*\(?\b[HF]\s*/\s*[HF]\b\)?", "", job_title).strip(" -") or job_title
+        return f"« {title} »"
+
+    @staticmethod
+    def _already_said(skill: str, answers: list[str], asked: str) -> str:
+        for answer in reversed(answers):
+            for sentence in split_sentences(answer):
+                if shorten(sentence) in asked:
+                    continue  # deja citee dans une question precedente
+                if len(sentence.split()) >= 5 and not looks_like_list(sentence) and mentions(sentence, skill):
+                    return sentence
+        return ""
+
+    @staticmethod
+    def _offer_sentence(skill: str, offer_text: str) -> str:
+        """Phrase de l'offre qui parle de la competence, sauf titre et simple enumeration."""
+        body = offer_text.strip().partition("\n")[2]
+        for sentence in split_sentences(body):
+            if len(sentence.split()) >= 5 and not looks_like_list(sentence) and mentions(sentence, skill):
+                return sentence
+        return ""
+
+    @staticmethod
+    def _closing_question(job: str, context: InterviewContext, asked: str) -> str:
+        company = context["company"]
+        where = f" chez {company}" if company else ""
+        # Une mission pas encore evoquee, sinon la question serait la meme pour toutes les offres.
+        mission = next(
+            (
+                m
+                for m in _find_missions(context["offer_text"])
+                if _lower_first(m) not in asked and not any(mentions(asked, s) for s in find_skills(m))
+            ),
+            "",
+        )
+        if mission:
+            return (
+                f"Pour finir, le poste {job}{where} prevoit aussi de « {_lower_first(mission)} ». "
+                "Qu'est-ce qui t'attire dans ce poste, et cette mission en fait-elle partie ?"
+            )
+        return f"Pour finir, qu'est-ce qui t'attire particulierement dans le poste {job}{where} ?"
+
+    def assess_specificity(self, answer: str, question: str = "") -> bool:
+        words = answer.strip().split()
+        has_digit = any(ch.isdigit() for ch in answer)
+        has_marker = any(
+            m in f" {strip_accents(answer).lower()}"
+            for m in ["j'ai", "j’ai", "nous avons", "nous avions", "resultat", " i ", " we ", "result"]
+        )
+        return len(words) >= 22 or (has_digit and has_marker)
+
+    def generate_followup(
+        self,
+        persona_name: str,
+        skill: str,
+        previous_question: str,
+        answer: str,
+        job_title: str,
+        context: InterviewContext,
+    ) -> str:
+        settings = context.get("settings") or DEFAULT_SETTINGS
+        # Deuxieme relance (niveau difficile) : la premiere demandait deja un exemple.
+        again = "exemple plus concret" in previous_question or "more specific example" in previous_question
+        if settings["language"] == "en":
+            if again:
+                return "Thank you. One thing is still missing: what was the result, and how did you measure it?"
+            return "Could you give a more specific example: the context, what you did yourself, and the result?"
+        if again:
+            return "Merci. Il me manque encore un point : quel a été le résultat, et comment l'as-tu mesuré ?"
+        quoted = f"Tu me dis « {shorten(answer.strip().rstrip('.'), 90)} ». " if answer.strip() else ""
+        missing = "ton role exact" if any(ch.isdigit() for ch in answer) else "un resultat ou un chiffre a l'appui"
+        return (
+            f"{quoted}Peux-tu donner un exemple plus concret sur {self._topic(skill)} : "
+            f"le contexte, ce que tu as fait, et {missing} ?"
+        )
+
+    def follow_up_if_vague(
+        self,
+        persona_name: str,
+        skill: str,
+        previous_question: str,
+        answer: str,
+        job_title: str,
+        context: InterviewContext,
+    ) -> str:
+        if self.assess_specificity(answer, previous_question):
+            return ""
+        return self.generate_followup(persona_name, skill, previous_question, answer, job_title, context)
+
+    def generate_summary(
+        self,
+        transcript: list[dict],
+        job_title: str,
+        required_skills: list[str],
+        settings: InterviewSettings | None = None,
+        panel: list[PanelMember] | None = None,
+    ) -> SummaryResult:
         user_answers = [m for m in transcript if m["role"] == "user"]
         followups_asked = sum(1 for m in transcript if m["role"] == "assistant" and m.get("is_followup"))
         avg_len = (sum(len(a["content"].split()) for a in user_answers) / len(user_answers)) if user_answers else 0
@@ -106,11 +357,12 @@ class MockLLMProvider(LLMProvider):
         followup_handling = max(35, min(90, round(85 - followups_asked * 12)))
         score = round((clarity + structure + followup_handling) / 3)
 
-        skills_mentioned = [s for s in required_skills if any(s.lower() in a["content"].lower() for a in user_answers)]
-        strength_skill = skills_mentioned[0] if skills_mentioned else (required_skills[0] if required_skills else "ton domaine")
+        skills_mentioned = [s for s in required_skills if any(mentions(a["content"], s) for a in user_answers)]
 
         strengths = [
-            f"Bonne mise en avant de ton experience en {strength_skill}, avec des elements concrets.",
+            f"Tu as relie tes reponses a une attente du poste : {skills_mentioned[0]}."
+            if skills_mentioned
+            else "Tu es alle au bout de l'entretien et tu as repondu a chaque question.",
             "Discours globalement clair et bien relie a des projets reels.",
         ]
         improvements = []
@@ -128,11 +380,96 @@ class MockLLMProvider(LLMProvider):
             "strengths": strengths,
             "improvements": improvements,
             "criteria": [
-                {"label": "Clarte technique", "value": clarity},
-                {"label": "Structure des reponses", "value": structure},
-                {"label": "Gestion des relances", "value": followup_handling},
+                {"label": SUMMARY_CRITERIA[0], "value": clarity},
+                {"label": SUMMARY_CRITERIA[1], "value": structure},
+                {"label": SUMMARY_CRITERIA[2], "value": followup_handling},
             ],
             "score": score,
+            **self._opinions(transcript, panel or [], clarity, structure, followup_handling, score),
+        }
+
+    @staticmethod
+    def _opinions(
+        transcript: list[dict], panel: list[PanelMember], clarity: int, structure: int, followups: int, score: int
+    ) -> dict:
+        """Le mock ne comprend pas les reponses : il cite la plus longue, et celle qui a appele une relance."""
+        answers = [m["content"] for m in transcript if m["role"] == "user"]
+        if not panel or not answers:
+            return {}
+        best = shorten(max(answers, key=len), 110)
+        weak = next(
+            (
+                shorten(before["content"], 110).rstrip(".")
+                for before, after in zip(transcript, transcript[1:])
+                if before["role"] == "user" and after["role"] == "assistant" and after.get("is_followup")
+            ),
+            "",
+        )
+        opinions = [
+            {
+                "persona": panel[0]["id"],
+                "score": round((clarity + structure) / 2) if len(panel) > 1 else score,
+                "quote": "Le discours est clair, et je vois le lien avec le poste.",
+                "liked": f"Tu as pris le temps d'expliquer : « {best} »",
+                "missed": "Dis plus tôt ce que tu cherches dans ce poste, et pourquoi chez nous.",
+                "criteria": [{"label": "Communication", "value": clarity}, {"label": "Structure", "value": structure}],
+            }
+        ]
+        if len(panel) > 1:
+            opinions.append(
+                {
+                    "persona": panel[1]["id"],
+                    "score": round((followups + structure) / 2) if weak else followups,
+                    "quote": "J'ai dû demander des précisions." if weak else "Les réponses vont assez vite au concret.",
+                    "liked": f"Cette réponse donne de quoi creuser : « {best} »",
+                    "missed": (
+                        f"« {weak} » ne me suffit pas : il me faut un exemple et un résultat."
+                        if weak
+                        else "Ajoute un résultat chiffré quand tu en as un."
+                    ),
+                    "criteria": [{"label": "Précision des réponses", "value": followups}],
+                }
+            )
+        names = " et ".join(m["name"] for m in panel)
+        if weak:
+            highlight = f"Ta réponse « {weak} ». Donne tout de suite le contexte, ce que tu as fait, puis le résultat."
+        elif len(panel) > 1:
+            highlight = f"{names} sont d'accord : tes réponses étaient assez concrètes pour se passer de relance."
+        else:
+            highlight = f"« {best} » : c'est ta réponse la plus complète. Ajoute-lui un résultat chiffré si tu en as un."
+        return {"opinions": opinions, "highlight": highlight}
+
+    def improve_answers(
+        self, questions: list[AnsweredQuestion], cv_text: str, job_title: str, language: Language = "fr"
+    ) -> list[ImprovedAnswer]:
+        return [self._improve(q, language) for q in questions]
+
+    @staticmethod
+    def _improve(question: AnsweredQuestion, language: Language) -> ImprovedAnswer:
+        """Sans modele, on ne sait pas reformuler : on reprend les mots du candidat et on
+        marque entre crochets ce qu'il lui reste a dire."""
+        parts = [question["answer"], *(f["answer"] for f in question["followups"])]
+        said = " ".join(p.strip() if p.strip()[-1:] in ".!?" else f"{p.strip()}." for p in parts if p.strip())
+        plain = strip_accents(said).lower()
+        missing = []
+        if len(said.split()) < 22:
+            missing.append(
+                "The context: [where, when and with whom]." if language == "en" else "Le contexte : [où, quand et avec qui]."
+            )
+            missing.append("My role: [what you did yourself]." if language == "en" else "Mon rôle : [ce que tu as fait, toi].")
+        if not any(ch.isdigit() for ch in said) and "resultat" not in plain:
+            missing.append(
+                "The result: [a figure or an effect you can prove]."
+                if language == "en"
+                else "Le résultat : [un chiffre ou un effet que tu peux prouver]."
+            )
+        return {
+            "improved": " ".join([said, *missing]),
+            "advice": (
+                "Complète les passages entre crochets avec tes propres faits, puis dis-les dès la première réponse."
+                if missing
+                else "Ta réponse est déjà concrète : commence par le résultat, puis explique comment tu y es arrivé."
+            ),
         }
 
 
@@ -141,6 +478,7 @@ class MockEmbeddingProvider(EmbeddingProvider):
     et suffisant pour que le pipeline de retrieval tourne sans dependance externe."""
 
     DIM = 64
+    semantic = False
 
     def embed(self, text: str) -> list[float]:
         vec = [0.0] * self.DIM

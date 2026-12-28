@@ -3,17 +3,21 @@
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
 	import { browser } from '$app/environment';
-	import { getSession, sendAnswer, endSession, listPersonas, API_BASE } from '$lib/api.js';
-	import { personaColor, personaInitial, personaHairStyle } from '$lib/personas.js';
-	import { VoiceInterview, wsUrlFor } from '$lib/voice.js';
-	import PersonaFace from '$lib/components/PersonaFace.svelte';
+	import { getSession, sendAnswer, endSession, listPersonas } from '$lib/api.js';
+	import { auth } from '$lib/auth.js';
+	import { personaLook, personaNames } from '$lib/personas.js';
+	import { settingsLabel } from '$lib/settings.js';
+	import PersonaAvatar from '$lib/components/PersonaAvatar.svelte';
+	import Visio from '$lib/components/Visio.svelte';
 
 	$: id = $page.params.id;
 
 	/** @type {any} */
 	let session = null;
-	/** @type {{id: string, name: string, tag: string}[]} */
+	/** @type {import('$lib/personas.js').Persona[]} */
 	let personas = [];
+	/** Ecran affiche : l'echange ecrit, ou la visio (salle d'attente comprise). @type {'ecrit' | 'visio'} */
+	let view = 'ecrit';
 	let draft = '';
 	let sending = false;
 	let ending = false;
@@ -45,50 +49,36 @@
 				else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen();
 			}
 		} catch {
-			error = "Le plein ecran n'est pas disponible sur ce navigateur.";
+			error = "Le plein écran n'est pas disponible sur ce navigateur.";
 		}
 	}
 
-	// --- Mode vocal (V2, Gemini Live) ---
-	let voiceMode = false;
-	/** @type {'connecting' | 'ready' | 'error'} */
-	let voiceStatus = 'connecting';
-	/** @type {VoiceInterview | null} */
-	let voice = null;
+	$: isOver = session && session.status !== 'active';
+	$: jury = session?.personas.length > 1;
+	$: names = session ? personaNames(session.personas, personas) : '';
+	$: userInitial = ($auth.user?.name?.trim()?.[0] || $auth.user?.email?.[0] || '?').toUpperCase();
+	$: lastSpeaker = session?.messages.filter((/** @type {any} */ m) => m.role === 'assistant').at(-1)?.persona;
 
-	const voiceStatusLabel = {
-		connecting: 'Connexion en cours...',
-		ready: "A l'ecoute — parle normalement",
-		error: 'Erreur'
+	/** @param {string} persona */
+	$: statusOf = (persona) => {
+		if (isOver) return 'A rendu son avis';
+		if (sending) return 'Réfléchit à la suite';
+		return persona === lastSpeaker ? 'Attend ta réponse' : 'Écoute et prend des notes';
 	};
 
-	/** @type {HTMLVideoElement} */
-	let selfVideoEl;
-	let cameraReady = false;
-	let cameraNote = '';
-	let assistantLevel = 0;
-	let selfLevel = 0;
-	/** @type {number | null} */
-	let levelLoopId = null;
-
-	function levelLoop() {
-		if (!voice) return;
-		// Lissage leger (moyenne mobile) pour eviter que la bouche/le halo ne
-		// tremblotent trop entre deux mesures brutes du niveau audio.
-		assistantLevel = assistantLevel * 0.55 + voice.getOutputLevel() * 0.45;
-		selfLevel = selfLevel * 0.55 + voice.getInputLevel() * 0.45;
-		levelLoopId = requestAnimationFrame(levelLoop);
+	/**
+	 * Precise pourquoi un recruteur prend la parole : « , rebondit sur ta réponse ».
+	 * @param {any[]} messages @param {number} index
+	 */
+	function reason(messages, index) {
+		const message = messages[index];
+		if (message.role !== 'assistant') return '';
+		if (message.is_followup) return jury ? ', rebondit sur ta réponse' : ', relance sur ta réponse';
+		const previous = messages.slice(0, index).findLast((m) => m.role === 'assistant')?.persona;
+		const last = isOver && index === messages.length - 1;
+		if (!previous || previous === message.persona || last) return '';
+		return `, prend le relais de ${personaNames([previous], personas)}`;
 	}
-
-	function stopLevelLoop() {
-		if (levelLoopId !== null) cancelAnimationFrame(levelLoopId);
-		levelLoopId = null;
-		assistantLevel = 0;
-		selfLevel = 0;
-	}
-
-	$: personaMeta = personas.find((p) => p.id === session?.persona);
-	$: isOver = session?.status !== 'active';
 
 	async function scrollToBottom() {
 		await tick();
@@ -100,6 +90,7 @@
 		document.addEventListener('webkitfullscreenchange', onFullscreenChange);
 		try {
 			[session, personas] = await Promise.all([getSession(id), listPersonas()]);
+			if (session.status === 'active' && $page.url.searchParams.get('mode') === 'visio') view = 'visio';
 			await scrollToBottom();
 		} catch (e) {
 			error = e.message;
@@ -111,12 +102,17 @@
 		sending = true;
 		error = null;
 		const content = draft;
+		const before = session;
 		draft = '';
+		// La reponse s'affiche tout de suite, sans attendre la question suivante.
+		session = { ...session, messages: [...session.messages, { role: 'user', content }] };
+		scrollToBottom();
 		try {
 			session = await sendAnswer(id, content);
 			await scrollToBottom();
 		} catch (e) {
 			error = e.message;
+			session = before;
 			draft = content;
 		} finally {
 			sending = false;
@@ -125,12 +121,14 @@
 
 	async function finish() {
 		ending = true;
+		error = null;
+		scrollToBottom();
 		try {
-			if (voiceMode) await stopVoice();
 			if (isFullscreen) await toggleFullscreen();
 			await endSession(id);
 			goto(`/summary/${id}`);
 		} catch (e) {
+			view = 'ecrit';
 			error = e.message;
 			ending = false;
 		}
@@ -144,61 +142,22 @@
 		}
 	}
 
-	async function startVoice() {
-		if (isOver || voiceMode) return;
+	async function openVisio() {
+		if (isFullscreen) await toggleFullscreen();
 		error = null;
-		cameraReady = false;
-		cameraNote = '';
-		voiceMode = true;
-		voiceStatus = 'connecting';
-		voice = new VoiceInterview(
-			wsUrlFor(API_BASE, id),
-			{
-				onStatus: (state) => {
-					if (state === 'ready') voiceStatus = 'ready';
-				},
-				onTranscript: (t) => {
-					session = { ...session, messages: [...session.messages, { role: t.role, content: t.text }] };
-					scrollToBottom();
-				},
-				onError: (message) => {
-					error = message;
-					voiceStatus = 'error';
-				},
-				onClose: () => {
-					voiceMode = false;
-					stopLevelLoop();
-				},
-				onVideoUnavailable: () => {
-					cameraNote = "Camera non disponible — l'entretien continue en audio seul.";
-				}
-			},
-			{ video: true }
-		);
-		try {
-			await voice.start();
-			await tick();
-			if (selfVideoEl) selfVideoEl.srcObject = voice.mediaStream;
-			cameraReady = voice.videoAvailable;
-			levelLoopId = requestAnimationFrame(levelLoop);
-		} catch (e) {
-			error = e.message ?? "Impossible d'acceder au micro.";
-			voiceStatus = 'error';
-			voiceMode = false;
-			voice = null;
-		}
+		view = 'visio';
 	}
 
-	async function stopVoice() {
-		stopLevelLoop();
-		if (selfVideoEl) selfVideoEl.srcObject = null;
-		voice?.stop();
-		voice = null;
-		voiceMode = false;
-		cameraReady = false;
+	async function openWriting() {
+		view = 'ecrit';
+		await refresh();
+		await scrollToBottom();
+	}
+
+	/** Recharge ce qui a ete dit pendant l'appel. */
+	async function refresh() {
 		try {
 			session = await getSession(id);
-			await scrollToBottom();
 		} catch (e) {
 			error = e.message;
 		}
@@ -212,180 +171,179 @@
 			document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
 			if (document.fullscreenElement === containerEl) document.exitFullscreen?.().catch(() => {});
 		}
-		stopLevelLoop();
-		voice?.stop();
 	});
 </script>
 
-<div
-	bind:this={containerEl}
-	class="mx-auto flex flex-col bg-[#f5f9f8] px-4 py-6 sm:px-6"
-	class:h-screen={isFullscreen}
-	class:h-[calc(100vh-73px)]={!isFullscreen}
-	class:max-w-3xl={!isFullscreen}
-	class:max-w-5xl={isFullscreen}
->
-	{#if error}
-		<div class="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>
-	{/if}
-
-	{#if session}
-		<div class="mb-4 flex items-center justify-between rounded-2xl border border-[#dde9e7] bg-white px-5 py-3.5">
-			<div class="flex items-center gap-3">
-				<div
-					class="flex h-9 w-9 items-center justify-center rounded-full font-display text-sm font-semibold text-white"
-					style="background:{personaColor(session.persona)}"
-				>
-					{personaInitial(personaMeta?.name ?? session.persona)}
-				</div>
-				<div>
-					<div class="text-sm font-semibold text-teal-900">{personaMeta?.name ?? session.persona}</div>
-					<div class="text-xs text-[#6d8783]">{personaMeta?.tag ?? ''}</div>
-				</div>
-			</div>
-			<div class="flex items-center gap-2">
-				<button
-					type="button"
-					on:click={toggleFullscreen}
-					class="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-lg bg-[#e6f4f2] text-teal-900"
-					aria-label={isFullscreen ? "Quitter le plein ecran" : "Passer en plein ecran"}
-					title={isFullscreen ? "Quitter le plein ecran" : "Passer en plein ecran"}
-				>
-					{#if isFullscreen}
-						<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-							<path d="M9 3v3a2 2 0 0 1-2 2H4M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3" />
-						</svg>
-					{:else}
-						<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-							<path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" />
-						</svg>
-					{/if}
-				</button>
-				<button
-					type="button"
-					on:click={voiceMode ? stopVoice : startVoice}
-					disabled={isOver || ending}
-					class="flex items-center gap-1.5 rounded-lg px-4 py-2 text-[13.5px] font-semibold disabled:opacity-50"
-					class:bg-teal-900={voiceMode}
-					class:text-white={voiceMode}
-					class:bg-[#e6f4f2]={!voiceMode}
-					class:text-teal-900={!voiceMode}
-				>
-					{voiceMode ? '⏹ Raccrocher' : '🎙️ Mode vocal'}
-				</button>
-				<button
-					type="button"
-					on:click={finish}
-					disabled={ending}
-					class="rounded-lg bg-[#fee2c7] px-4 py-2 text-[13.5px] font-semibold text-[#8a4415] disabled:opacity-50"
-				>
-					{ending ? 'Generation de la fiche...' : "Terminer l'entretien"}
-				</button>
-			</div>
-		</div>
-
-		{#if voiceMode}
-			<div class="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-				<!-- Tuile persona : visage anime (bouche + clignements + reaction quand tu parles) -->
-				<div class="relative flex flex-col items-center justify-center gap-3 overflow-hidden rounded-2xl border border-teal-100 bg-teal-50 px-5 py-8">
-					<div class="relative flex h-32 w-32 items-center justify-center">
-						<span
-							class="absolute inset-0 rounded-full bg-teal-400 transition-transform duration-100 ease-out"
-							style="transform: scale({1 + assistantLevel * 0.35}); opacity: {voiceStatus === 'ready' ? 0.25 : 0}"
-						></span>
-						<div class="relative h-28 w-28">
-							<PersonaFace
-								color={personaColor(session.persona)}
-								hairStyle={personaHairStyle(session.persona)}
-								mouthLevel={assistantLevel}
-								listening={selfLevel}
-								active={voiceStatus === 'ready'}
-							/>
-						</div>
-					</div>
-					<div class="text-center">
-						<div class="text-sm font-semibold text-teal-900">{personaMeta?.name ?? session.persona}</div>
-						<div class="text-xs text-[#6d8783]">{voiceStatusLabel[voiceStatus]}</div>
-					</div>
-				</div>
-
-				<!-- Tuile "toi" : ta propre camera, comme un retour video de toi-meme -->
-				<div
-					class="relative flex aspect-[4/3] items-center justify-center overflow-hidden rounded-2xl border-2 bg-[#0b1f1c] sm:aspect-auto"
-					style="border-color: {cameraReady ? `rgba(13,148,136,${0.25 + selfLevel * 0.6})` : '#dde9e7'}"
-				>
-					<!-- svelte-ignore a11y-media-has-caption -->
-					<video
-						bind:this={selfVideoEl}
-						autoplay
-						playsinline
-						muted
-						class="h-full w-full object-cover"
-						style="transform: scaleX(-1); visibility: {cameraReady ? 'visible' : 'hidden'}"
-					></video>
-					{#if !cameraReady}
-						<div class="absolute inset-0 flex items-center justify-center px-4 text-center text-xs text-white/70">
-							{cameraNote || 'Connexion a la camera...'}
-						</div>
-					{/if}
-					<div class="absolute bottom-2 left-2 rounded-md bg-black/40 px-2 py-1 text-[11px] font-medium text-white">Toi</div>
-				</div>
-			</div>
+{#if session && view === 'visio'}
+	<Visio {session} {personas} {ending} on:write={openWriting} on:finish={finish} on:left={refresh} />
+{:else}
+	<div
+		bind:this={containerEl}
+		class="mx-auto flex min-h-[600px] max-w-[860px] flex-col gap-3.5 bg-[#f5f9f8] px-4 py-5 sm:px-5"
+		class:h-screen={isFullscreen}
+		class:h-[calc(100dvh-73px)]={!isFullscreen}
+	>
+		{#if error}
+			<div role="alert" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>
 		{/if}
 
-		<div bind:this={scrollEl} class="flex-1 space-y-4 overflow-y-auto rounded-2xl border border-[#dde9e7] bg-white p-5">
-			{#each session.messages as message}
-				<div class="flex gap-2.5" class:flex-row-reverse={message.role === 'user'}>
-					<div
-						class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold"
-						style={message.role === 'assistant'
-							? `background:${personaColor(session.persona)}; color:white`
-							: 'background:#ccfbf1; color:#0b3d3a'}
-					>
-						{message.role === 'assistant' ? personaInitial(personaMeta?.name ?? session.persona) : 'K'}
-					</div>
-					<div
-						class="max-w-[80%] rounded-2xl px-4 py-2.5 text-[13.5px] leading-relaxed"
-						class:bg-[#f0fdfa]={message.role === 'assistant'}
-						class:bg-teal-900={message.role === 'user'}
-						class:text-white={message.role === 'user'}
-						class:text-[#12201e]={message.role === 'assistant'}
-					>
-						{message.content}
+		{#if session}
+			<div class="flex flex-wrap items-center justify-between gap-2.5">
+				<div class="min-w-0">
+					<h1 class="font-display text-xl font-bold text-teal-900">
+						{jury ? 'Entretien devant un jury' : `Entretien avec ${names}`}
+					</h1>
+					<div class="text-[13.5px] text-[#55716d]">
+						{session.job_title}{settingsLabel(session.settings) ? ` · ${settingsLabel(session.settings)}` : ''}
 					</div>
 				</div>
-			{/each}
+				<div class="flex flex-wrap items-center gap-2">
+					<button
+						type="button"
+						on:click={toggleFullscreen}
+						class="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-[#e6f4f2] text-teal-900"
+						aria-label={isFullscreen ? "Quitter le plein écran" : "Passer en plein écran"}
+						title={isFullscreen ? "Quitter le plein écran" : "Passer en plein écran"}
+					>
+						{#if isFullscreen}
+							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+								<path d="M9 3v3a2 2 0 0 1-2 2H4M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3" />
+							</svg>
+						{:else}
+							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+								<path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" />
+							</svg>
+						{/if}
+					</button>
+					{#if !isOver}
+						<button
+							type="button"
+							on:click={openVisio}
+							disabled={sending || ending}
+							class="min-h-11 rounded-lg bg-[#d9efec] px-4 text-sm font-semibold text-teal-900 disabled:opacity-50"
+						>
+							Passer en visio
+						</button>
+						<button
+							type="button"
+							on:click={finish}
+							disabled={sending || ending}
+							class="min-h-11 rounded-lg bg-[#fee2c7] px-4 text-sm font-semibold text-[#8a4415] disabled:opacity-50"
+						>
+							Terminer l'entretien
+						</button>
+					{/if}
+				</div>
+			</div>
 
-			{#if isOver}
-				<div class="rounded-xl border border-teal-100 bg-teal-50 px-4 py-3 text-center text-[13.5px] text-teal-900">
-					L'entretien est termine — clique sur « Terminer l'entretien » pour voir ta fiche recapitulative.
+			<div class="grid gap-3 {jury ? 'grid-cols-2' : ''}">
+				{#each session.personas as persona (persona)}
+					{@const meta = personas.find((p) => p.id === persona)}
+					{@const look = personaLook(persona)}
+					{@const active = persona === lastSpeaker && !isOver}
+					<div
+						class="flex items-center gap-3.5 rounded-2xl border-2 px-3.5 py-3 sm:px-4 {jury ? 'flex-col text-center sm:flex-row sm:text-left' : ''}"
+						style="background:{active ? look.bubble : '#fff'}; border-color:{active ? look.color : '#dde9e7'}"
+					>
+						<PersonaAvatar ids={[persona]} size={jury ? 68 : 60} />
+						<div class="min-w-0">
+							<div class="font-display text-lg font-bold leading-snug text-teal-900">{meta?.name ?? persona}</div>
+							<div class="text-[13.5px] leading-snug text-[#45605c] {jury ? 'hidden sm:block' : ''}">{meta?.title ?? ''}</div>
+							<div class="mt-0.5 text-[13.5px] font-semibold leading-snug" style="color:{look.ink}">{statusOf(persona)}</div>
+						</div>
+					</div>
+				{/each}
+			</div>
+
+			<!-- svelte-ignore a11y-no-noninteractive-tabindex -->
+			<div
+				bind:this={scrollEl}
+				tabindex="0"
+				role="log"
+				aria-label={jury ? 'Échange avec le jury' : `Échange avec ${names}`}
+				class="min-h-0 flex-1 space-y-4 overflow-y-auto rounded-2xl border border-[#dde9e7] bg-white p-4 sm:p-5"
+			>
+				{#each session.messages as message, i}
+					{@const look = personaLook(message.persona)}
+					<div class="flex gap-2.5" class:flex-row-reverse={message.role === 'user'}>
+						{#if message.role === 'assistant'}
+							<PersonaAvatar ids={[message.persona]} size={36} />
+						{:else}
+							<div
+								aria-hidden="true"
+								class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-teal-100 text-[13px] font-bold text-teal-900"
+							>
+								{userInitial}
+							</div>
+						{/if}
+						<div
+							class="max-w-[80%] rounded-2xl px-4 pb-3 pt-2.5 text-[15px] leading-relaxed"
+							style={message.role === 'assistant'
+								? `background:${look.bubble}; color:#12201e`
+								: 'background:#0b3d3a; color:#fff'}
+						>
+							<div class="text-[13px] font-semibold" style="color:{message.role === 'assistant' ? look.ink : '#ccfbf1'}">
+								{message.role === 'assistant' ? personaNames([message.persona], personas) : 'Toi'}<span class="font-normal"
+									>{reason(session.messages, i)}</span
+								>
+							</div>
+							<div class="whitespace-pre-line">{message.content}</div>
+						</div>
+					</div>
+				{/each}
+				{#if sending}
+					<div role="status" class="text-sm text-[#55716d]">{jury ? `${names} se concertent…` : `${names} réfléchit…`}</div>
+				{/if}
+			</div>
+
+			{#if isOver || ending}
+				<div
+					class="flex flex-wrap items-center justify-between gap-3.5 rounded-2xl bg-teal-100 px-5 py-4 text-[15px] text-teal-900"
+				>
+					<span class="font-semibold" role="status">
+						{#if ending}
+							{jury ? `${names} se concertent sur ton bilan…` : `${names} rédige ton bilan…`}
+						{:else}
+							L'entretien est terminé. {jury ? `${names} ont chacun leur avis.` : `${names} a son avis.`}
+						{/if}
+					</span>
+					<button
+						type="button"
+						on:click={finish}
+						disabled={ending}
+						class="min-h-12 rounded-xl bg-teal-900 px-6 font-semibold text-white disabled:opacity-50"
+					>
+						{jury ? 'Voir le bilan du jury' : 'Voir le bilan'}
+					</button>
+				</div>
+			{:else}
+				<div>
+					<label for="answer" class="mb-1.5 block text-[13.5px] font-semibold text-teal-900">
+						{jury ? 'Ta réponse au jury' : `Ta réponse à ${names}`}{session.settings.language === 'en' ? ', en anglais' : ''}
+					</label>
+					<div class="flex items-end gap-3">
+						<textarea
+							id="answer"
+							bind:value={draft}
+							on:keydown={onKeydown}
+							disabled={sending}
+							rows="3"
+							placeholder="Entrée pour envoyer, Maj+Entrée pour aller à la ligne"
+							class="min-w-0 flex-1 resize-none rounded-xl border border-[#a9c5c0] bg-white p-3 text-base leading-normal text-ink placeholder:text-[#6d8783] focus:border-teal-600 focus:outline-none disabled:bg-[#f5f9f8]"
+						></textarea>
+						<button
+							type="button"
+							on:click={send}
+							disabled={sending || !draft.trim()}
+							class="min-h-12 shrink-0 rounded-xl bg-teal-900 px-5 text-[15px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40 sm:px-6"
+						>
+							Envoyer
+						</button>
+					</div>
 				</div>
 			{/if}
-		</div>
-
-		<div class="mt-4 flex items-end gap-3">
-			<textarea
-				bind:value={draft}
-				on:keydown={onKeydown}
-				disabled={sending || isOver || voiceMode}
-				rows="2"
-				placeholder={voiceMode
-					? "Mode vocal actif — parle a l'oral, ou clique sur « Raccrocher » pour repasser a l'ecrit"
-					: isOver
-						? 'Entretien termine'
-						: 'Ecris ta reponse... (Entree pour envoyer, Maj+Entree pour un saut de ligne)'}
-				class="flex-1 resize-none rounded-xl border border-[#e2ede9] bg-white p-3 text-sm focus:border-teal-600 focus:outline-none disabled:bg-[#f5f9f8]"
-			></textarea>
-			<button
-				type="button"
-				on:click={send}
-				disabled={sending || isOver || voiceMode || !draft.trim()}
-				class="flex h-[46px] shrink-0 items-center gap-2 rounded-xl bg-teal-900 px-5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
-			>
-				Envoyer
-			</button>
-		</div>
-	{:else if !error}
-		<div class="flex flex-1 items-center justify-center text-sm text-[#6d8783]">Chargement de l'entretien...</div>
-	{/if}
-</div>
+		{:else if !error}
+			<div class="flex flex-1 items-center justify-center text-sm text-[#6d8783]">Chargement de l'entretien...</div>
+		{/if}
+	</div>
+{/if}

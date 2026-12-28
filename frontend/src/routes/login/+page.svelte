@@ -16,7 +16,7 @@
 		try {
 			const data = await loginUser(email, password);
 			auth.setSession(data.access_token, data.user);
-			goto('/');
+			goto('/dashboard');
 		} catch (e) {
 			error = e.message ?? "Une erreur s'est produite.";
 		} finally {
@@ -31,7 +31,7 @@
 
 <div class="flex min-h-screen items-center justify-center bg-[#f7fbfa] px-6 py-12">
 	<div class="w-full max-w-sm">
-		<a href="/landing" class="mb-8 flex items-center justify-center gap-2">
+		<a href="/" class="mb-8 flex items-center justify-center gap-2">
 			<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 				<path d="M4 4v5h5" /><path d="M5.5 9a7 7 0 1 1 1.4 7.5" />
 			</svg>
@@ -42,6 +42,11 @@
 			<h1 class="font-display text-xl font-bold text-teal-900">Content de te revoir</h1>
 			<p class="mt-1 text-[13.5px] text-[#6d8783]">Connecte-toi pour retrouver tes entretiens.</p>
 
+			{#if $auth.expired && !error}
+				<div role="status" class="mt-4 rounded-xl border border-teal-100 bg-teal-50 px-3.5 py-2.5 text-[13px] text-teal-900">
+					Ta session a expiré, reconnecte-toi.
+				</div>
+			{/if}
 			{#if error}
 				<div class="mt-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-[13px] text-red-800">
 					{error}
@@ -72,6 +77,7 @@
 						class="rounded-xl border border-[#e2ede9] bg-[#fafefe] px-3.5 py-2.5 text-sm text-ink placeholder:text-[#93a5a2] focus:border-teal-600 focus:outline-none"
 					/>
 				</label>
+				<a href="/forgot-password" class="self-end text-[13px] font-medium text-teal-700">Mot de passe oublié ?</a>
 
 				<button
 					type="submit"
