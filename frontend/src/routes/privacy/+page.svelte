@@ -33,7 +33,7 @@
 	<article class="privacy">
 		<h1 class="font-display text-3xl font-bold tracking-tight text-teal-900">Confidentialité</h1>
 		<p>
-			Pour te faire passer un entretien, L’entrevue garde ton CV, tes offres et tes réponses, et les transmet à une
+			Pour te faire passer un entretien, L’entrevue garde tes CV, tes offres et tes réponses, et les transmet à une
 			intelligence artificielle. Voici le détail.
 		</p>
 
@@ -50,10 +50,14 @@
 		<h2>Ce que L’entrevue enregistre</h2>
 		<ul>
 			<li><strong>Ton compte</strong> : ton email, ton prénom si tu l'indiques et ton mot de passe, sous une forme chiffrée qui ne permet pas de le relire.</li>
-			<li><strong>Ton CV</strong> : son texte, le nom du fichier, et les compétences et expériences qui en sont tirées. Le PDF lui-même n'est pas conservé.</li>
-			<li><strong>Tes offres d'emploi</strong> : le texte que tu colles et ce qui en est tiré (poste, entreprise, compétences), et la comparaison avec ton CV si tu la demandes.</li>
+			<li><strong>Tes CV</strong> : leur texte, le nom du fichier, et les compétences et expériences qui en sont tirées. Le PDF lui-même n'est pas conservé. Ils restent dans ton compte pour que tu puisses les réutiliser.</li>
+			<li><strong>Tes offres d'emploi</strong> : le texte que tu colles ou qui est lu dans ton PDF ou à partir de ton lien, et ce qui en est tiré (poste, entreprise, compétences), et la comparaison avec ton CV si tu la demandes.</li>
 			<li><strong>Tes entretiens</strong> : les réglages choisis, les questions, tes réponses, la fiche récapitulative, les notes et les réponses améliorées. À l'oral, c'est la transcription qui est gardée, pas le son.</li>
 		</ul>
+		<p>
+			Si tu donnes le lien d'une offre, c'est le serveur de L’entrevue qui ouvre la page : le site de l'offre ne reçoit
+			ni ton adresse IP, ni les informations de ton compte. Le lien lui-même n'est pas enregistré.
+		</p>
 		<p>
 			Ces données servent uniquement à faire fonctionner le service que tu demandes. Elles ne sont ni vendues, ni
 			utilisées pour de la publicité. Les autres utilisateurs ne peuvent pas les voir. La personne qui gère le site peut
@@ -113,12 +117,18 @@
 		<h2>Où et combien de temps</h2>
 		<p>
 			Le site est hébergé par Vercel. Le serveur qui traite tes données est chez Render et la base de données chez Neon,
-			tous deux à Francfort, en Allemagne. Tes données sont gardées jusqu'à ce que tu supprimes ton compte.
+			tous deux à Francfort, en Allemagne. Tes données sont gardées jusqu'à ce que tu supprimes ton
+			compte, ou le CV concerné.
 		</p>
 
 		<h2>Supprimer tes données et exercer tes droits</h2>
 		<p>
-			Dans <a href="/account">Mon compte</a>, tu peux supprimer ton compte : ton CV, tes offres, tes entretiens et tes
+			Dans <a href="/account">Mon compte</a>, tu peux supprimer un CV : son texte et ce qui en a été tiré sont effacés
+			tout de suite. Les entretiens déjà passés avec lui restent dans ton historique, avec les questions, tes réponses et
+			la fiche, qui peuvent en reprendre des éléments.
+		</p>
+		<p>
+			Tu peux aussi y supprimer ton compte : tes CV, tes offres, tes entretiens et tes
 			fiches sont effacés tout de suite de la base de L’entrevue. Cela n'efface pas ce que Google a déjà reçu.
 		</p>
 		<p>

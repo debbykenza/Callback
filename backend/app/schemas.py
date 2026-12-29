@@ -57,12 +57,21 @@ class CVOut(BaseModel):
     id: str
     filename: str
     structured: dict
+    created_at: datetime
 
     model_config = {"from_attributes": True}
 
 
 class JobOfferIn(BaseModel):
     raw_text: str
+
+
+class OfferLinkIn(BaseModel):
+    url: str = Field(min_length=4, max_length=2000)
+
+
+class OfferTextOut(BaseModel):
+    text: str
 
 
 class JobOfferOut(BaseModel):

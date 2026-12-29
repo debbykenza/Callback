@@ -1,6 +1,6 @@
 # L’entrevue — coach d'entretien IA
 
-Simulateur d'entretien d'embauche : tu colles une offre, tu donnes ton CV, tu
+Simulateur d'entretien d'embauche : tu donnes une offre (texte, PDF ou lien), tu donnes ton CV, tu
 choisis un recruteur virtuel ou un jury de deux, et l'IA mène un entretien qui s'adapte à tes
 réponses (relance si tu restes trop vague, question suivante sinon). À la fin,
 tu obtiens une fiche récapitulative (points forts / points à travailler /
@@ -46,6 +46,11 @@ pour la configuration et les limites à connaître.
   reste entre crochets, et un nombre absent du CV et des réponses est remplacé
   par « [à compléter] ». Un appel LLM à la première ouverture (parfois plus après
   un entretien vocal), puis le résultat est enregistré.
+- **Offre en PDF ou par lien** : le texte lu arrive dans le formulaire, à relire avant de
+  commencer. Un site qui bloque les robots ou demande une connexion affiche un message. Le
+  serveur refuse les adresses internes (`backend/app/services/web_fetch.py`).
+- **CV enregistrés** : chaque CV envoyé reste dans le compte et se choisit d'un clic pour
+  une nouvelle offre. Ajout et suppression dans « Mon compte ».
 - **Fiche en PDF et courbe des notes** : bouton « PDF » sur la fiche, courbe en
   haut de l'historique, filtrable par poste.
 - **Tableau de bord** (`/dashboard`, page d'arrivée après la connexion) : notes,
@@ -223,6 +228,8 @@ partagent la même limite. Tests : `backend/demo_test.py` et `e2e/test_demo.mjs`
   base créée avant ces fonctionnalités. `python settings_test.py`.
 - `backend/jury_test.py` : jury de deux recruteurs et avis de chacun, sur une base
   créée avant cette fonctionnalité. `python jury_test.py`.
+- `backend/import_test.py` : offre en PDF ou par lien, adresses internes refusées, CV
+  enregistrés et leur suppression. `python import_test.py`.
 - `backend/account_test.py` : mot de passe oublié, changement de mot de passe et
   suppression du compte avec toutes ses données. `python account_test.py`.
 - `e2e/test_flow.mjs` : le même parcours mais dans un vrai navigateur

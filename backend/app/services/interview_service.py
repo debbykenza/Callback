@@ -188,6 +188,8 @@ def create_session(
         raise ValueError("CV ou offre introuvable.")
     if cv.user_id != user_id or job_offer.user_id != user_id:
         raise ValueError("CV ou offre introuvable.")
+    if not cv.raw_text:
+        raise ValueError("Tu as supprimé le CV de cet entretien. Lance un nouvel entretien avec un autre CV.")
 
     slots = _build_slots(job_offer, cv, settings, find_match(db, cv_id, job_offer_id))
     session = InterviewSession(

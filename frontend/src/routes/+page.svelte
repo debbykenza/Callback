@@ -1,8 +1,11 @@
 <script>
 	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { listPersonas, uploadCv, createOffer, createSession, matchCvOffer } from '$lib/api.js';
+	import { listPersonas, createOffer, createSession, matchCvOffer } from '$lib/api.js';
+	import { isLink } from '$lib/offer.js';
 	import { DEFAULT_SETTINGS, settingOption } from '$lib/settings.js';
+	import CvPicker from '$lib/components/CvPicker.svelte';
+	import OfferInput from '$lib/components/OfferInput.svelte';
 	import MatchReport from '$lib/components/MatchReport.svelte';
 	import { personaNames } from '$lib/personas.js';
 	import PersonaAvatar from '$lib/components/PersonaAvatar.svelte';
@@ -15,21 +18,21 @@
 	/** Un recruteur, ou deux pour un jury : le premier ouvre l'entretien. @type {string[]} */
 	let picked = [];
 	let offerText = '';
-	/** @type {File | null} */
-	let cvFile = null;
+	let readingOffer = false;
+	/** CV choisi parmi ceux du compte. @type {string | null} */
+	let cvId = null;
+	let uploadingCv = false;
 	let submitting = false;
 	let settings = { ...DEFAULT_SETTINGS };
 
 	let analyzing = false;
-	/** Analyse affichee, avec le CV et l'offre dont elle parle. @type {{file: File, text: string, result: any} | null} */
+	/** Analyse affichee, avec le CV et l'offre dont elle parle. @type {{cvId: string, text: string, result: any} | null} */
 	let analysis = null;
 	/** @type {HTMLElement} */
 	let analysisEl;
 	/** @type {HTMLElement} */
 	let errorEl;
-	// Gardes si une etape suivante echoue, pour ne pas tout refaire au nouvel essai.
-	/** @type {{file: File, id: string} | null} */
-	let savedCv = null;
+	// Gardee si une etape suivante echoue, pour ne pas tout refaire au nouvel essai.
 	/** @type {{text: string, id: string} | null} */
 	let savedOffer = null;
 	/** @type {string | null} */
@@ -60,27 +63,21 @@
 		else if (picked[0] !== id) picked = [picked[0], id];
 	}
 
-	/** @param {Event} e */
-	function onFileChange(e) {
-		const target = /** @type {HTMLInputElement} */ (e.target);
-		cvFile = target.files?.[0] ?? null;
-	}
-
-	$: hasDocuments = !!cvFile && offerText.trim().length > 20;
-	$: busy = submitting || analyzing;
+	// Un lien seul n'est pas une offre : il faut d'abord le lire.
+	$: hasDocuments = !!cvId && offerText.trim().length > 20 && !isLink(offerText);
+	$: busy = submitting || analyzing || readingOffer || uploadingCv;
 	$: canSubmit = hasDocuments && picked.length > 0 && !busy;
 	// Une analyse ne reste affichee que pour le CV et l'offre en cours.
-	$: match = analysis && analysis.file === cvFile && analysis.text === offerText ? analysis.result : null;
+	$: match = analysis && analysis.cvId === cvId && analysis.text === offerText ? analysis.result : null;
 
 	$: secondRole = settings.difficulty === 'easy' ? 'Prend le relais' : 'Rebondit et relance';
 	$: names = personaNames(picked, personas);
 	$: [firstName, secondName] = picked.map((id) => personaNames([id], personas));
 
-	/** Envoie le CV et l'offre, sauf s'ils l'ont deja ete. @param {File} file @param {string} text */
-	async function saveDocuments(file, text) {
-		if (savedCv?.file !== file) savedCv = { file, id: (await uploadCv(file)).id };
+	/** Envoie l'offre, sauf si elle l'a deja ete, et renvoie son identifiant. @param {string} text */
+	async function saveOffer(text) {
 		if (savedOffer?.text !== text) savedOffer = { text, id: (await createOffer(text)).id };
-		return { cvId: savedCv.id, offerId: savedOffer.id };
+		return savedOffer.id;
 	}
 
 	/** @param {any} e */
@@ -91,14 +88,14 @@
 	}
 
 	async function analyze() {
-		if (!hasDocuments || busy || !cvFile) return;
+		if (!hasDocuments || busy || !cvId) return;
 		analyzing = true;
 		error = null;
-		const file = cvFile;
+		const cv = cvId;
 		const text = offerText;
 		try {
-			const { cvId, offerId } = await saveDocuments(file, text);
-			analysis = { file, text, result: await matchCvOffer(cvId, offerId) };
+			const offerId = await saveOffer(text);
+			analysis = { cvId: cv, text, result: await matchCvOffer(cv, offerId) };
 			await tick();
 			analysisEl?.scrollIntoView({ block: 'nearest' });
 		} catch (e) {
@@ -110,11 +107,11 @@
 
 	/** @param {'visio' | 'ecrit'} mode */
 	async function start(mode) {
-		if (!canSubmit || !cvFile) return;
+		if (!canSubmit || !cvId) return;
 		submitting = true;
 		error = null;
 		try {
-			const { cvId, offerId } = await saveDocuments(cvFile, offerText);
+			const offerId = await saveOffer(offerText);
 			const session = await createSession(cvId, offerId, picked, settings);
 			goto(`/interview/${session.id}${mode === 'visio' ? '?mode=visio' : ''}`);
 		} catch (e) {
@@ -130,7 +127,7 @@
 			Prépare ton prochain entretien
 		</h1>
 		<p class="mt-2 text-[15px] text-[#55716d]">
-			Colle l'offre, ajoute ton CV, choisis qui sera en face de toi : l'entretien s'adapte à ton profil.
+			Ajoute l'offre, choisis ton CV et qui sera en face de toi : l'entretien s'adapte à ton profil.
 		</p>
 	</div>
 
@@ -141,54 +138,8 @@
 	{/if}
 
 	<div class="mb-8 grid gap-6 md:grid-cols-2">
-		<div class="flex flex-col gap-3 rounded-2xl border border-[#dde9e7] bg-white p-5">
-			<div class="flex items-center gap-2">
-				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-					<rect x="4" y="3" width="16" height="18" rx="1" /><path d="M9 8h1M14 8h1M9 12h1M14 12h1M9 16h1M14 16h1" />
-				</svg>
-				<span class="text-sm font-semibold text-teal-900">L'offre d'emploi</span>
-			</div>
-			<textarea
-				bind:value={offerText}
-				placeholder="Colle ici le contenu de l'offre : intitulé, entreprise, compétences demandées, missions..."
-				class="min-h-[190px] w-full resize-y rounded-xl border border-[#e2ede9] bg-[#fafefe] p-3.5 text-sm leading-relaxed text-ink placeholder:text-[#93a5a2] focus:border-teal-600 focus:outline-none"
-			></textarea>
-		</div>
-
-		<div class="flex flex-col gap-3 rounded-2xl border border-[#dde9e7] bg-white p-5">
-			<div class="flex items-center gap-2">
-				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-					<path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" /><path d="M14 3v5h5" />
-				</svg>
-				<span class="text-sm font-semibold text-teal-900">Ton CV</span>
-			</div>
-
-			{#if cvFile}
-				<div class="flex flex-1 flex-col items-center justify-center gap-3.5 px-3.5 py-7">
-					<div class="flex w-full max-w-xs items-center gap-2.5 rounded-xl border border-teal-100 bg-teal-50 px-3.5 py-2.5">
-						<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0f766e" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="shrink-0">
-							<path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" /><path d="M14 3v5h5" />
-						</svg>
-						<span class="flex-1 truncate text-[13px] font-medium text-teal-900">{cvFile.name}</span>
-						<button type="button" class="shrink-0 text-[#5b7d78]" on:click={() => (cvFile = null)} aria-label="Retirer le CV">
-							<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-								<path d="M6 6l12 12M18 6 6 18" />
-							</svg>
-						</button>
-					</div>
-					<span class="text-[12.5px] text-[#6d8783]">CV prêt à être utilisé pendant l'entretien</span>
-				</div>
-			{:else}
-				<label class="flex flex-1 cursor-pointer flex-col items-center justify-center gap-2.5 rounded-xl border-[1.5px] border-dashed border-[#b7d4cf] bg-[#fafefe] px-3.5 py-7">
-					<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#5b8a83" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-						<path d="M7 18a4.6 4.4 0 0 1-1.6-8.9 5.5 5.5 0 0 1 10.6-2.5A4.5 4.5 0 0 1 18 15.5" /><path d="M12 12v7" /><path d="m9 15 3-3 3 3" />
-					</svg>
-					<span class="text-[13.5px] font-medium text-[#3f5c57]">Glisse ton CV ici ou clique pour parcourir</span>
-					<span class="text-xs text-[#8aa39f]">PDF — 5 Mo max</span>
-					<input type="file" accept="application/pdf" class="hidden" on:change={onFileChange} />
-				</label>
-			{/if}
-		</div>
+		<OfferInput bind:text={offerText} bind:reading={readingOffer} />
+		<CvPicker bind:selected={cvId} bind:uploading={uploadingCv} />
 	</div>
 
 	<section bind:this={analysisEl} class="mb-8 rounded-2xl border border-[#dde9e7] bg-white p-5 sm:p-6">
@@ -285,7 +236,7 @@
 						? 'Préparation de ta première question...'
 						: hasDocuments
 							? settingOption('duration', settings.duration)?.hint
-							: "Ajoute ton CV et l'offre, en haut de la page, pour commencer."}
+							: "Ajoute l'offre et ton CV, en haut de la page, pour commencer."}
 				</p>
 			</div>
 			<div class="flex flex-wrap gap-2.5">

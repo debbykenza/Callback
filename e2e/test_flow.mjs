@@ -98,10 +98,16 @@ async function run(page, provider) {
 	console.log('   -> tableau de bord vide affiche');
 
 	console.log('2) Upload du CV...');
-	await page.setInputFiles('input[type="file"]', CV_PATH);
+	await page.setInputFiles('#cv-file', CV_PATH);
 	await page.waitForSelector('text=cv_exemple.pdf');
 
-	console.log("3) Collage de l'offre...");
+	console.log("3) Offre : PDF, lien refuse, puis texte colle...");
+	await page.setInputFiles('#offer-file', CV_PATH);
+	await page.waitForSelector('text=Texte lu depuis cv_exemple.pdf');
+	if (!(await page.inputValue('textarea'))) throw new Error("Le texte du PDF n'est pas dans le formulaire.");
+	await page.getByLabel("Lien de l'offre").fill('http://localhost/offre');
+	await page.click('button:has-text("Lire le lien")');
+	await page.waitForSelector("text=Ce lien n'est pas valide");
 	await page.fill('textarea', OFFER_TEXT);
 
 	console.log('3 bis) Analyse CV / offre...');
@@ -181,6 +187,12 @@ async function run(page, provider) {
 	await page.waitForSelector('text=Difficile'); // les reglages sont gardes
 	console.log('   -> nouvel entretien lance :', page.url());
 
+	console.log('12 bis) Le CV est propose pour une nouvelle offre...');
+	await page.click('a:has-text("Nouvel entretien")');
+	const savedCv = page.getByRole('radio', { name: /cv_exemple\.pdf/ });
+	await savedCv.waitFor();
+	if ((await savedCv.count()) !== 1 || !(await savedCv.isChecked())) throw new Error('Le CV enregistre doit etre choisi.');
+
 	console.log('13) Deconnexion puis reconnexion...');
 	await page.click('button:has-text("Se déconnecter")');
 	await page.waitForFunction(() => !localStorage.getItem('callback_auth'));
@@ -198,9 +210,12 @@ async function run(page, provider) {
 	await page.waitForSelector('text=2 entretiens simules');
 	console.log('   -> les deux entretiens sont toujours dans le compte');
 
-	console.log('14) Suppression du compte...');
+	console.log('14) Suppression du CV, puis du compte...');
 	await page.click('a[aria-label="Mon compte"]');
 	await page.waitForURL(/\/account$/);
+	await page.click('button[aria-label="Supprimer cv_exemple.pdf"]');
+	await page.click('button:has-text("Supprimer ce CV")');
+	await page.waitForSelector("text=Aucun CV pour l'instant");
 	await page.click('button:has-text("Supprimer mon compte")');
 	const confirmation = page.getByLabel('Ton mot de passe, pour confirmer');
 	await confirmation.fill('mauvais-mot-de-passe');
