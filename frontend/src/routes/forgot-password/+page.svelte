@@ -25,7 +25,7 @@
 </script>
 
 <svelte:head>
-	<title>Mot de passe oublié — Callback</title>
+	<title>Mot de passe oublié — L’entrevue</title>
 </svelte:head>
 
 <AuthCard

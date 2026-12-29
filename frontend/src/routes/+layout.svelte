@@ -1,4 +1,5 @@
 <script>
+	import Logo from '$lib/components/Logo.svelte';
 	import '../app.css';
 	import { browser } from '$app/environment';
 	import { page } from '$app/stores';
@@ -71,11 +72,8 @@
 <div class="flex min-h-screen flex-col">
 	{#if showMenu}
 		<header class="flex items-center justify-between gap-4 border-b border-[#dde9e7] bg-white px-5 py-4 sm:px-6 lg:px-10">
-			<a href="/dashboard" class="flex items-center gap-2.5" aria-label="Callback, tableau de bord">
-				<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-					<path d="M4 4v5h5" /><path d="M5.5 9a7 7 0 1 1 1.4 7.5" />
-				</svg>
-				<span class="font-display text-xl font-bold tracking-tight text-teal-900">Callback</span>
+			<a href="/dashboard" class="flex items-center gap-2.5" aria-label="L’entrevue, tableau de bord">
+				<Logo />
 			</a>
 			<nav class="hidden gap-1 lg:flex" aria-label="Menu principal">
 				{#each LINKS as { href, label }}

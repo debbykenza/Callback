@@ -1,3 +1,7 @@
+<script>
+	import Logo from '$lib/components/Logo.svelte';
+</script>
+
 <svelte:head>
 	<link
 		rel="stylesheet"
@@ -12,8 +16,7 @@
 		style="display: flex; align-items: center; justify-content: space-between; max-width: 1180px; margin: 0 auto; padding: 28px 32px; gap: 24px; border-bottom: 1px solid var(--line);"
 	>
 		<div style="display: flex; align-items: center; gap: 10px;">
-			<span class="mono" style="color: var(--teal); font-size: 17px;">&gt;_</span>
-			<span style="font-size: 19px; font-weight: 700;">Callback</span>
+			<Logo dark size="text-[17px] sm:text-[25px]" />
 		</div>
 		<div class="nav-links" style="display: flex; align-items: center; gap: 24px;">
 			<a href="#features" class="mono nav-section" style="font-size: 13px; color: var(--ink-soft);">Fonctionnalités</a>
@@ -48,7 +51,7 @@
 			</p>
 			<p style="font-size: 16.5px; color: #d3e2de; max-width: 460px; line-height: 1.65; margin-bottom: 26px;">
 				Dépose ton CV et l'offre à laquelle tu postules, choisis une persona de recruteur, et entraîne-toi à voix
-				haute ou à l'écrit. Callback pose des questions adaptées à ton parcours réel, relance quand tu restes
+				haute ou à l'écrit. L’entrevue pose des questions adaptées à ton parcours réel, relance quand tu restes
 				vague, et te laisse une fiche récap à la fin.
 			</p>
 			<div style="display: flex; gap: 14px; flex-wrap: wrap; align-items: center;">
@@ -71,7 +74,7 @@
 			</p>
 		</div>
 
-		<h1 class="hero-giant">Callback</h1>
+		<h1 class="hero-giant">L’entrevue</h1>
 	</div>
 
 	<!-- PROBLEM -->
@@ -157,7 +160,7 @@
 					<div class="roadmap-node"><span class="mono" style="color: var(--teal); font-weight: 700; font-size: 14px;">01</span></div>
 					<h3 style="font-size: 18px;">Dépose ton CV et l'offre</h3>
 					<p style="font-size: 14px; color: var(--ink-soft); line-height: 1.6;">
-						Un CV, l'offre à laquelle tu postules&nbsp;: Callback prépare un entretien qui correspond vraiment à ton profil.
+						Un CV, l'offre à laquelle tu postules&nbsp;: L’entrevue prépare un entretien qui correspond vraiment à ton profil.
 					</p>
 				</div>
 
@@ -234,7 +237,7 @@
 	<!-- FOOTER -->
 	<div style="border-top: 1px solid var(--line); padding: 24px 32px;">
 		<div style="max-width: 1180px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
-			<p style="font-size: 13px; color: var(--ink-soft);">Callback &mdash; coach d'entretien IA, gratuit.</p>
+			<p style="font-size: 13px; color: var(--ink-soft);">L’entrevue &mdash; coach d'entretien IA, gratuit.</p>
 			<div style="display: flex; flex-wrap: wrap; gap: 12px 20px;">
 				<a href="#features" style="font-size: 13px; color: var(--ink-soft);">Fonctionnalités</a>
 				<a href="/about" style="font-size: 13px; color: var(--ink-soft);">À propos</a>

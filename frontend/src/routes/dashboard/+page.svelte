@@ -51,7 +51,7 @@
 </script>
 
 <svelte:head>
-	<title>Tableau de bord — Callback</title>
+	<title>Tableau de bord — L’entrevue</title>
 </svelte:head>
 
 <div class="mx-auto max-w-6xl px-5 py-8 sm:px-10 sm:py-10">

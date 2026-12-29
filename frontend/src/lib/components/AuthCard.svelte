@@ -1,4 +1,5 @@
 <script>
+	import Logo from '$lib/components/Logo.svelte';
 	/** @type {string} */
 	export let title;
 	export let intro = '';
@@ -9,10 +10,7 @@
 <div class="flex min-h-screen items-center justify-center bg-[#f7fbfa] px-6 py-12">
 	<div class="w-full max-w-sm">
 		<a href="/" class="mb-8 flex items-center justify-center gap-2">
-			<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-				<path d="M4 4v5h5" /><path d="M5.5 9a7 7 0 1 1 1.4 7.5" />
-			</svg>
-			<span class="font-display text-lg font-bold tracking-tight text-teal-900">Callback</span>
+			<Logo size="text-[28px]" />
 		</a>
 
 		<div class="rounded-2xl border border-[#dde9e7] bg-white p-7 shadow-sm">

@@ -109,7 +109,7 @@ def main():
 
         # --- Avec un service d'envoi ---
         settings = get_settings()
-        settings.smtp_host, settings.email_from = "smtp.exemple.com", "Callback <bonjour@exemple.com>"
+        settings.smtp_host, settings.email_from = "smtp.exemple.com", "L'entrevue <bonjour@exemple.com>"
         settings.smtp_user, settings.smtp_password = "cle", "secret"
         smtplib.SMTP = FakeSMTP
         assert post("/api/auth/forgot-password", email="ana@test.com").json() == {"email_enabled": True}

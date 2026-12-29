@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 settings = get_settings()
 
-app = FastAPI(title="Callback API", description="Coach d'entretien IA — backend")
+app = FastAPI(title="API de L'entrevue", description="Coach d'entretien IA — backend")
 
 app.add_middleware(
     CORSMiddleware,

@@ -1,4 +1,5 @@
 <script>
+	import Logo from '$lib/components/Logo.svelte';
 	import { onMount } from 'svelte';
 	import { getHealth } from '$lib/api.js';
 	import { site } from '$lib/site.js';
@@ -7,7 +8,7 @@
 	const PROVIDERS = {
 		gemini: 'Gemini, de Google',
 		openai: "les modèles d'OpenAI",
-		ollama: 'un modèle qui tourne sur le serveur de Callback, sans envoi à un autre service',
+		ollama: 'un modèle qui tourne sur le serveur de L’entrevue, sans envoi à un autre service',
 		mock: 'un mode de simulation, sans envoi à un autre service'
 	};
 	let provider = '';
@@ -22,31 +23,28 @@
 </script>
 
 <svelte:head>
-	<title>Confidentialité — Callback</title>
+	<title>Confidentialité — L’entrevue</title>
 </svelte:head>
 
 <div class="mx-auto max-w-2xl px-6 py-10">
 	<a href="/" class="mb-10 inline-flex items-center gap-2">
-		<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-			<path d="M4 4v5h5" /><path d="M5.5 9a7 7 0 1 1 1.4 7.5" />
-		</svg>
-		<span class="font-display text-lg font-bold tracking-tight text-teal-900">Callback</span>
+		<Logo size="text-[28px]" />
 	</a>
 
 	<article class="privacy">
 		<h1 class="font-display text-3xl font-bold tracking-tight text-teal-900">Confidentialité</h1>
 		<p>
-			Pour te faire passer un entretien, Callback garde ton CV, tes offres et tes réponses, et les transmet à une
+			Pour te faire passer un entretien, L’entrevue garde ton CV, tes offres et tes réponses, et les transmet à une
 			intelligence artificielle. Voici le détail.
 		</p>
 
 		<h2>Qui est responsable</h2>
 		<p>
-			Callback est édité par <ToFill value={site.owner} label="nom du responsable du site" />. Pour toute question sur
+			L’entrevue est édité par <ToFill value={site.owner} label="nom du responsable du site" />. Pour toute question sur
 			tes données : <ToFill value={site.contactEmail} label="adresse email de contact" />.
 		</p>
 
-		<h2>Ce que Callback enregistre</h2>
+		<h2>Ce que L’entrevue enregistre</h2>
 		<ul>
 			<li><strong>Ton compte</strong> : ton email, ton prénom si tu l'indiques et ton mot de passe, sous une forme chiffrée qui ne permet pas de le relire.</li>
 			<li><strong>Ton CV</strong> : son texte, le nom du fichier, et les compétences et expériences qui en sont tirées. Le PDF lui-même n'est pas conservé.</li>
@@ -63,7 +61,7 @@
 		{#if provider}
 			<p>Pour les entretiens écrits, ce site utilise en ce moment <strong>{provider}</strong>.</p>
 		{/if}
-		<p>Quand Callback utilise Gemini, Google reçoit :</p>
+		<p>Quand L’entrevue utilise Gemini, Google reçoit :</p>
 		<ul>
 			<li>le texte de ton CV, y compris les coordonnées qu'il contient ;</li>
 			<li>le texte de l'offre ;</li>
@@ -76,12 +74,12 @@
 		</p>
 		{#if site.geminiPlan === 'payante'}
 			<p>
-				Callback utilise l'offre payante de Gemini : Google indique ne pas se servir de ces contenus pour améliorer ses
+				L’entrevue utilise l'offre payante de Gemini : Google indique ne pas se servir de ces contenus pour améliorer ses
 				produits, et les conserver pendant une durée limitée pour détecter les abus.
 			</p>
 		{:else if site.geminiPlan === 'gratuite'}
 			<p>
-				Callback utilise l'offre gratuite de Gemini : Google peut se servir de ces contenus pour améliorer ses produits,
+				L’entrevue utilise l'offre gratuite de Gemini : Google peut se servir de ces contenus pour améliorer ses produits,
 				et des personnes peuvent les relire. Retire de ton CV ce que tu ne veux pas partager.
 			</p>
 		{:else}
@@ -101,7 +99,7 @@
 
 		<h2>Dans ton navigateur</h2>
 		<p>
-			Callback garde dans ton navigateur de quoi te laisser connecté, pendant 7 jours au plus. Il n'utilise ni cookie
+			L’entrevue garde dans ton navigateur de quoi te laisser connecté, pendant 7 jours au plus. Il n'utilise ni cookie
 			publicitaire, ni outil de statistiques. Les polices de caractères sont chargées depuis Google Fonts, qui voit donc
 			ton adresse IP.
 		</p>
@@ -115,7 +113,7 @@
 		<h2>Supprimer tes données et exercer tes droits</h2>
 		<p>
 			Dans <a href="/account">Mon compte</a>, tu peux supprimer ton compte : ton CV, tes offres, tes entretiens et tes
-			fiches sont effacés tout de suite de la base de Callback. Cela n'efface pas ce que Google a déjà reçu.
+			fiches sont effacés tout de suite de la base de L’entrevue. Cela n'efface pas ce que Google a déjà reçu.
 		</p>
 		<p>
 			Tu peux aussi demander une copie de tes données, leur correction ou leur effacement à l'adresse de contact

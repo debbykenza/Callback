@@ -1,4 +1,4 @@
-# Callback — coach d'entretien IA
+# L’entrevue — coach d'entretien IA
 
 Simulateur d'entretien d'embauche : tu colles une offre, tu donnes ton CV, tu
 choisis un recruteur virtuel ou un jury de deux, et l'IA mène un entretien qui s'adapte à tes
@@ -266,7 +266,7 @@ SMTP_HOST=smtp.exemple.com
 SMTP_PORT=587
 SMTP_USER=...
 SMTP_PASSWORD=...
-EMAIL_FROM=Callback <bonjour@ton-domaine.fr>
+EMAIL_FROM=L'entrevue <bonjour@ton-domaine.fr>
 ```
 
 Le lien pointe vers `FRONTEND_ORIGIN` : mets-y l'adresse du site en ligne.
