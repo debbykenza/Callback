@@ -36,7 +36,7 @@ function check(condition, message) {
 async function prepare(page) {
 	await page.goto(`${WEB_URL}/`);
 	await page.waitForLoadState('networkidle');
-	await page.setInputFiles('input[type="file"]', path.join(ROOT, 'sample_data', 'cv_exemple.pdf'));
+	await page.setInputFiles('#cv-file', path.join(ROOT, 'sample_data', 'cv_exemple.pdf'));
 	await page.fill('textarea', OFFER);
 }
 

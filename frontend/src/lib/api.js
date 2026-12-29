@@ -122,6 +122,34 @@ export async function uploadCv(file) {
 	return request('/api/cv', { method: 'POST', headers: authHeaders(), body: form });
 }
 
+/** @typedef {{id: string, filename: string, created_at: string}} SavedCv */
+
+/** CV du compte, le plus recent d'abord. @returns {Promise<SavedCv[]>} */
+export async function listCvs() {
+	return request('/api/cv', { headers: authHeaders() });
+}
+
+/** @param {string} id */
+export async function deleteCv(id) {
+	return request(`/api/cv/${id}`, { method: 'DELETE', headers: authHeaders() });
+}
+
+/** Texte d'une offre en PDF, a relire avant l'envoi. @param {File} file @returns {Promise<{text: string}>} */
+export async function readOfferPdf(file) {
+	const form = new FormData();
+	form.append('file', file);
+	return request('/api/offers/read-pdf', { method: 'POST', headers: authHeaders(), body: form });
+}
+
+/** Texte d'une offre en ligne, a relire avant l'envoi. @param {string} url @returns {Promise<{text: string}>} */
+export async function readOfferLink(url) {
+	return request('/api/offers/read-link', {
+		method: 'POST',
+		headers: authHeaders({ 'Content-Type': 'application/json' }),
+		body: JSON.stringify({ url })
+	});
+}
+
 export async function createOffer(rawText) {
 	return request('/api/offers', {
 		method: 'POST',

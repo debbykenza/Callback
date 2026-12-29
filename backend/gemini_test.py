@@ -86,10 +86,14 @@ from app.llm import gemini_provider  # noqa: E402
 from app.llm.factory import get_llm_provider  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import CV, InterviewSession, InterviewSummary, JobOffer  # noqa: E402
+from app.services import cv_service  # noqa: E402
 
 waits: list[float] = []
 gemini_provider.time.sleep = waits.append  # le test n'attend pas pour de vrai
 gemini_provider.logger.disabled = True  # ces erreurs sont voulues
+
+# Le meme CV est renvoye pour tester chaque panne : sans cela, il serait repris sans appeler Gemini.
+cv_service._find_same = lambda *args: None
 
 SAMPLE_CV = Path(__file__).resolve().parent.parent / "sample_data" / "cv_exemple.pdf"
 

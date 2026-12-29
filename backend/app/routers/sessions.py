@@ -92,5 +92,7 @@ def get_summary_pdf(session_id: str, db: Session = Depends(get_db), current_user
 @router.post("/{session_id}/retry", response_model=SessionOut)
 def retry(session_id: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     session = _get_owned_session_or_404(db, session_id, current_user.id)
-    new_session = clone_session(db, session)
-    return new_session
+    try:
+        return clone_session(db, session)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc

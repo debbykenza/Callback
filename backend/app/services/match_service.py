@@ -31,7 +31,7 @@ def is_quoted(evidence: str, cv_text: str) -> bool:
 
 def get_or_create_match(db: Session, cv_id: str, job_offer_id: str, user_id: str) -> CVOfferMatch:
     cv, offer = db.get(CV, cv_id), db.get(JobOffer, job_offer_id)
-    if cv is None or offer is None or cv.user_id != user_id or offer.user_id != user_id:
+    if cv is None or offer is None or cv.user_id != user_id or offer.user_id != user_id or not cv.raw_text:
         raise ValueError("CV ou offre introuvable.")
     existing = find_match(db, cv_id, job_offer_id)
     if existing is not None:

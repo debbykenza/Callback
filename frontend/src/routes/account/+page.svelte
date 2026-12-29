@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { changePassword, deleteAccount } from '$lib/api.js';
 	import { auth } from '$lib/auth.js';
+	import CvLibrary from '$lib/components/CvLibrary.svelte';
 	import PasswordField from '$lib/components/PasswordField.svelte';
 
 	let currentPassword = '';
@@ -81,6 +82,8 @@
 		</p>
 	</section>
 
+	<CvLibrary />
+
 	<section class="mt-6 rounded-2xl border border-[#dde9e7] bg-white p-6">
 		<h2 class="font-display text-lg font-bold text-teal-900">Changer de mot de passe</h2>
 		<p class="mt-1 text-[13.5px] text-[#6d8783]">Tes autres appareils seront déconnectés.</p>
@@ -111,7 +114,7 @@
 	<section class="mt-6 rounded-2xl border border-red-200 bg-white p-6">
 		<h2 class="font-display text-lg font-bold text-red-800">Supprimer mon compte</h2>
 		<p class="mt-1 text-[13.5px] leading-relaxed text-[#45605c]">
-			Ton compte, ton CV, tes offres, tes entretiens et tes fiches seront effacés tout de suite. Tu ne pourras pas les
+			Ton compte, tes CV, tes offres, tes entretiens et tes fiches seront effacés tout de suite. Tu ne pourras pas les
 			récupérer.
 		</p>
 		{#if confirmingDelete}
