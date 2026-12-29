@@ -49,9 +49,9 @@ def send_password_reset(to: str, token: str) -> None:
     link = f"{settings.frontend_origin}/reset-password#token={token}"
     send_email(
         to,
-        "Choisis un nouveau mot de passe Callback",
+        "Choisis un nouveau mot de passe pour L'entrevue",
         "Bonjour,\n\n"
-        "Tu as demandé un nouveau mot de passe pour ton compte Callback. Ouvre ce lien pour le choisir :\n\n"
+        "Tu as demandé un nouveau mot de passe pour ton compte L'entrevue. Ouvre ce lien pour le choisir :\n\n"
         f"{link}\n\n"
         f"Il fonctionne une seule fois, pendant {settings.password_reset_expire_minutes} minutes. "
         "Si tu n'as rien demandé, ignore cet email : ton mot de passe ne change pas.\n",

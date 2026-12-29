@@ -75,7 +75,7 @@ def _footer(canvas, doc):
     canvas.saveState()
     canvas.setFont("Helvetica", 8)
     canvas.setFillColor(MUTED)
-    canvas.drawString(MARGIN, 10 * mm, "Callback - entretien simulé, notes données par une IA à titre indicatif")
+    canvas.drawString(MARGIN, 10 * mm, "L'entrevue - entretien simulé, notes données par une IA à titre indicatif")
     canvas.drawRightString(A4[0] - MARGIN, 10 * mm, f"Page {doc.page}")
     canvas.restoreState()
 
@@ -165,7 +165,7 @@ def build_summary_pdf(session: InterviewSession) -> bytes:
     buffer = BytesIO()
     doc = SimpleDocTemplate(
         buffer, pagesize=A4, leftMargin=MARGIN - FRAME_PADDING, rightMargin=MARGIN - FRAME_PADDING, topMargin=16 * mm, bottomMargin=18 * mm,
-        title=f"Fiche récapitulative - {offer.title}", author="Callback",
+        title=f"Fiche récapitulative - {offer.title}", author="L'entrevue",
     )
     doc.build(story, onFirstPage=_footer, onLaterPages=_footer)
     return buffer.getvalue()

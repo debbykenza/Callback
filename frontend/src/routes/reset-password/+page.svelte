@@ -39,7 +39,7 @@
 </script>
 
 <svelte:head>
-	<title>Nouveau mot de passe — Callback</title>
+	<title>Nouveau mot de passe — L’entrevue</title>
 </svelte:head>
 
 <AuthCard

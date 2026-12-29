@@ -1,4 +1,5 @@
 <script>
+	import Logo from '$lib/components/Logo.svelte';
 	import { auth } from '$lib/auth.js';
 	import { site } from '$lib/site.js';
 	import ToFill from '$lib/components/ToFill.svelte';
@@ -10,7 +11,7 @@
 		},
 		{
 			title: "L'entretien se prépare",
-			text: "Callback retient les compétences les plus importantes de l'offre, et cherche dans ton CV le passage qui s'en rapproche le plus pour poser une question concrète."
+			text: "L’entrevue retient les compétences les plus importantes de l'offre, et cherche dans ton CV le passage qui s'en rapproche le plus pour poser une question concrète."
 		},
 		{
 			title: "Tu réponds, à l'écrit ou à l'oral",
@@ -39,10 +40,10 @@
 </script>
 
 <svelte:head>
-	<title>À propos — Callback</title>
+	<title>À propos — L’entrevue</title>
 	<meta
 		name="description"
-		content="Callback fait passer des entretiens d'embauche blancs à partir d'un CV et d'une offre. Le projet, son fonctionnement et ses technologies."
+		content="L’entrevue fait passer des entretiens d'embauche blancs à partir d'un CV et d'une offre. Le projet, son fonctionnement et ses technologies."
 	/>
 </svelte:head>
 
@@ -50,16 +51,13 @@
 	<!-- Une fois connecte, le menu de l'appli (+layout.svelte) prend la place de cet en-tete. -->
 	{#if !$auth.token}
 		<a href="/" class="mb-10 inline-flex items-center gap-2">
-			<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-				<path d="M4 4v5h5" /><path d="M5.5 9a7 7 0 1 1 1.4 7.5" />
-			</svg>
-			<span class="font-display text-lg font-bold tracking-tight text-teal-900">Callback</span>
+			<Logo size="text-[28px]" />
 		</a>
 	{/if}
 
-	<h1 class="font-display text-3xl font-bold tracking-tight text-teal-900">À propos de Callback</h1>
+	<h1 class="font-display text-3xl font-bold tracking-tight text-teal-900">À propos de L’entrevue</h1>
 	<p class="mt-4 max-w-2xl text-[17px]">
-		Callback te fait passer un entretien d'embauche blanc à partir de ton CV et de l'offre à laquelle tu postules. Les
+		L’entrevue te fait passer un entretien d'embauche blanc à partir de ton CV et de l'offre à laquelle tu postules. Les
 		questions portent sur ton parcours, pas sur une liste valable pour tout le monde.
 	</p>
 	<div class="mt-6 flex flex-wrap gap-3">
@@ -84,7 +82,7 @@
 
 	<section class="mt-12">
 		<h2 class="font-display text-xl font-bold text-teal-900">Pourquoi ce projet</h2>
-		<p class="mt-3 whitespace-pre-line"><ToFill value={site.projectReason} label="pourquoi Callback a été créé, en une ou deux phrases" /></p>
+		<p class="mt-3 whitespace-pre-line"><ToFill value={site.projectReason} label="pourquoi L’entrevue a été créé, en une ou deux phrases" /></p>
 	</section>
 
 	<section class="mt-12">
@@ -127,7 +125,7 @@
 	</section>
 
 	<section class="mt-12 border-t border-[#dde9e7] pt-8">
-		<h2 class="font-display text-xl font-bold text-teal-900">Qui a créé Callback</h2>
+		<h2 class="font-display text-xl font-bold text-teal-900">Qui a créé L’entrevue</h2>
 		<p class="mt-3"><ToFill value={site.authorName} label="nom à afficher" /></p>
 		<ul class="mt-3 space-y-2">
 			<li>

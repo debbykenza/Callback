@@ -62,7 +62,7 @@
 </script>
 
 <svelte:head>
-	<title>Mon compte — Callback</title>
+	<title>Mon compte — L’entrevue</title>
 </svelte:head>
 
 <div class="mx-auto max-w-2xl px-6 py-10 sm:px-10">
@@ -77,7 +77,7 @@
 			<dd class="break-words font-medium">{$auth.user?.email ?? ''}</dd>
 		</dl>
 		<p class="mt-4 text-[13.5px] text-[#6d8783]">
-			<a href="/privacy" class="font-semibold text-teal-700">Voir ce que Callback fait de tes données</a>
+			<a href="/privacy" class="font-semibold text-teal-700">Voir ce que L’entrevue fait de tes données</a>
 		</p>
 	</section>
 

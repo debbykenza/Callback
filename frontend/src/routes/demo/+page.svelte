@@ -1,4 +1,5 @@
 <script>
+	import Logo from '$lib/components/Logo.svelte';
 	import { onMount, tick } from 'svelte';
 	import { getDemo, startDemo, answerDemo } from '$lib/api.js';
 	import { auth } from '$lib/auth.js';
@@ -104,7 +105,7 @@
 </script>
 
 <svelte:head>
-	<title>Démo sans compte — Callback</title>
+	<title>Démo sans compte — L’entrevue</title>
 	<meta name="description" content="Passe un mini-entretien de trois questions avec une recruteuse virtuelle, sans créer de compte." />
 </svelte:head>
 
@@ -112,10 +113,7 @@
 	<header class="border-b border-[#dde9e7] bg-white">
 		<div class="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:px-6">
 			<a href="/" class="flex items-center gap-2.5">
-				<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-					<path d="M4 4v5h5" /><path d="M5.5 9a7 7 0 1 1 1.4 7.5" />
-				</svg>
-				<span class="font-display text-xl font-bold tracking-tight text-teal-900">Callback</span>
+				<Logo size="text-[22px] min-[380px]:text-[25px]" />
 				<span class="rounded-md bg-teal-100 px-2 py-0.5 text-xs font-semibold text-teal-900">Démo</span>
 			</a>
 			<a

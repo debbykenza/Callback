@@ -1,4 +1,5 @@
 <script>
+	import Logo from '$lib/components/Logo.svelte';
 	// Page d'accueil des visiteurs non connectes (voir VISITOR_HOME dans +layout.svelte).
 	// Les exemples viennent de la demo : Camille Morel et Maison Lumen sont fictifs.
 	import CallIcon from '$lib/components/CallIcon.svelte';
@@ -94,7 +95,7 @@
 </script>
 
 <svelte:head>
-	<title>Callback : entraîne-toi à l'entretien avec ton CV et ton offre</title>
+	<title>L’entrevue : entraîne-toi à l'entretien avec ton CV et ton offre</title>
 	<meta
 		name="description"
 		content="Donne ton CV et une offre d'emploi. Des recruteurs virtuels t'interrogent en visio ou à l'écrit, puis te donnent leur avis. Essai gratuit, sans compte."
@@ -105,10 +106,7 @@
 	<div class="bg-teal-900 text-white">
 		<header class="{WRAP} flex items-center justify-between gap-4 py-[18px]">
 			<a href="/" class="flex min-h-11 items-center gap-2.5 text-white hover:text-white">
-				<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#5fd6c6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-					<path d="M4 4v5h5" /><path d="M5.5 9a7 7 0 1 1 1.4 7.5" />
-				</svg>
-				<span class="font-display text-[22px] font-semibold tracking-tight">Callback</span>
+				<Logo dark size="text-[28px]" />
 			</a>
 			<nav class="flex items-center gap-2" aria-label="Menu">
 				{#each [['#questions', 'Les questions'], ['#recruteurs', 'Les recruteurs'], ['#bilan', 'Le bilan']] as [href, label]}
@@ -190,7 +188,7 @@
 		<div class="mb-10 grid items-end gap-x-14 gap-y-4 lg:grid-cols-[1.3fr_1fr]">
 			<h2 class={TITLE}>Ils ont lu ton CV, et ça s'entend</h2>
 			<p class="max-w-[32em] text-lg text-[#2b4743]">
-				Callback compare l'offre à ton CV. Tu sais avant de commencer ce que tu montres déjà et ce qu'on risque de te demander.
+				L’entrevue compare l'offre à ton CV. Tu sais avant de commencer ce que tu montres déjà et ce qu'on risque de te demander.
 			</p>
 		</div>
 		{#each MATCHES as match}
@@ -377,7 +375,7 @@
 
 	<footer class="bg-teal-900 text-[#d5ebe7]">
 		<div class="{WRAP} flex flex-wrap items-center justify-between gap-x-10 gap-y-3 py-8">
-			<span class="font-display text-xl font-semibold text-white">Callback</span>
+			<Logo dark />
 			<p class="min-w-0 flex-1 basis-72 text-[15px]">Claire, Marc, Léa et Jade n'existent pas : leurs visages sont créés par une IA.</p>
 			<div class="flex gap-6">
 				<a href="/about" class="flex min-h-11 items-center text-base text-white underline hover:text-white">À propos</a>
