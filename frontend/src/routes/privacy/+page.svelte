@@ -3,7 +3,6 @@
 	import { onMount } from 'svelte';
 	import { getHealth } from '$lib/api.js';
 	import { site } from '$lib/site.js';
-	import ToFill from '$lib/components/ToFill.svelte';
 
 	const PROVIDERS = {
 		gemini: 'Gemini, de Google',
@@ -38,11 +37,15 @@
 			intelligence artificielle. Voici le détail.
 		</p>
 
-		<h2>Qui est responsable</h2>
-		<p>
-			L’entrevue est édité par <ToFill value={site.owner} label="nom du responsable du site" />. Pour toute question sur
-			tes données : <ToFill value={site.contactEmail} label="adresse email de contact" />.
-		</p>
+		{#if site.owner || site.contactEmail}
+			<h2>Qui est responsable</h2>
+			{#if site.owner}
+				<p>L’entrevue est édité par {site.owner}.</p>
+			{/if}
+			{#if site.contactEmail}
+				<p>Pour toute question sur tes données : <a href="mailto:{site.contactEmail}">{site.contactEmail}</a>.</p>
+			{/if}
+		{/if}
 
 		<h2>Ce que L’entrevue enregistre</h2>
 		<ul>
@@ -83,7 +86,10 @@
 				et des personnes peuvent les relire. Retire de ton CV ce que tu ne veux pas partager.
 			</p>
 		{:else}
-			<p><ToFill label="offre Gemini utilisée, gratuite ou payante, car Google ne traite pas les données de la même façon" /></p>
+			<p>
+				Selon l'offre Gemini utilisée, Google peut se servir de ces contenus pour améliorer ses produits, et des
+				personnes peuvent les relire. Retire de ton CV ce que tu ne veux pas partager.
+			</p>
 		{/if}
 		<p>
 			Google peut traiter ces données hors de l'Union européenne. Ses règles sont dans les
@@ -106,8 +112,8 @@
 
 		<h2>Où et combien de temps</h2>
 		<p>
-			Le site et sa base de données sont hébergés par <ToFill value={site.host} label="hébergeur et pays" />. Tes données
-			sont gardées jusqu'à ce que tu supprimes ton compte.
+			Le site est hébergé par Vercel. Le serveur qui traite tes données est chez Render et la base de données chez Neon,
+			tous deux à Francfort, en Allemagne. Tes données sont gardées jusqu'à ce que tu supprimes ton compte.
 		</p>
 
 		<h2>Supprimer tes données et exercer tes droits</h2>
@@ -116,8 +122,13 @@
 			fiches sont effacés tout de suite de la base de L’entrevue. Cela n'efface pas ce que Google a déjà reçu.
 		</p>
 		<p>
-			Tu peux aussi demander une copie de tes données, leur correction ou leur effacement à l'adresse de contact
-			ci-dessus. Si la réponse ne te convient pas, tu peux t'adresser à la
+			{#if site.contactEmail}
+				Tu peux aussi demander une copie de tes données, leur correction ou leur effacement à l'adresse de contact
+				ci-dessus.
+			{:else}
+				Tu as aussi le droit de demander une copie de tes données, leur correction ou leur effacement.
+			{/if}
+			En cas de problème, tu peux t'adresser à la
 			<a href="https://www.cnil.fr" target="_blank" rel="noreferrer">CNIL</a>.
 		</p>
 	</article>
