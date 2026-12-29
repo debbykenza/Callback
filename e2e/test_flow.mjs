@@ -147,7 +147,7 @@ async function run(page, provider) {
 	let count = 0;
 	while (session.status === 'active') {
 		if (++count > MAX_ANSWERS) throw new Error(`Entretien toujours en cours apres ${MAX_ANSWERS} reponses.`);
-		session = await answer(page, DETAILED_ANSWER);
+		session = await answer(page, session.your_turn ? "Non, c'est très clair, merci." : DETAILED_ANSWER);
 	}
 	await page.waitForSelector('text=entretien est terminé');
 	console.log(`   -> entretien termine apres ${count} reponses detaillees`);

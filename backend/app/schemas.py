@@ -151,6 +151,7 @@ class SessionOut(BaseModel):
     status: str
     step: int
     steps: int
+    your_turn: bool  # toutes les questions sont posees : le candidat pose les siennes
     cv_id: str
     job_offer_id: str
     settings: SettingsModel

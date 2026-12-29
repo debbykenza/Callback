@@ -76,7 +76,11 @@ class FakeSession:
             call = types.FunctionCall(id=f"c{self.step}", name="start_step", args={"step": self.step})
             yield types.LiveServerMessage(tool_call=types.LiveServerToolCall(function_calls=[call]))
             ended = self.step == self.last_step
-            line = "Merci, l'entretien est terminé." if ended else f"{self.name} pose la question {self.step + 1}."
+            line = f"{self.name} pose la question {self.step + 1}."
+            if self.step == self.last_step - 1:
+                line = "As-tu des questions ?"
+            elif ended:
+                line = "Merci pour cet échange, au revoir."
         for word in line.split():
             audio = types.Blob(data=beep(330 if self.name == "Marc" else 520), mime_type="audio/pcm")
             yield content(

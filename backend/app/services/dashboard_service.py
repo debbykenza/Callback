@@ -7,7 +7,7 @@ from itertools import groupby
 from sqlalchemy import desc
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.interview_options import THEME_QUESTIONS
+from app.interview_options import QUESTIONS, THEME_QUESTIONS
 from app.llm.text_match import strip_accents
 from app.models import InterviewSession, Message
 from app.services.interview_service import CLOSING, OPENING
@@ -20,7 +20,7 @@ MAX_SKILLS = 12
 # Au-dela, on considere que le candidat a fait une pause : elle ne compte pas comme entrainement.
 MAX_THINKING_TIME = timedelta(minutes=5)
 # Sujets d'un entretien qui ne sont pas des competences de l'offre.
-NOT_SKILLS = {OPENING, CLOSING, "ton parcours", *THEME_QUESTIONS}
+NOT_SKILLS = {OPENING, CLOSING, QUESTIONS, "ton parcours", *THEME_QUESTIONS}
 
 
 def _utc(date: datetime) -> datetime:

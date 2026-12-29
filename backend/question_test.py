@@ -15,6 +15,7 @@ os.environ["LLM_PROVIDER"] = "mock"
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.database import SessionLocal, engine  # noqa: E402
+from app.interview_options import QUESTIONS  # noqa: E402
 from app.llm import prompts  # noqa: E402
 from app.llm.mock_provider import MockLLMProvider  # noqa: E402
 from app.llm.text_match import find_questions  # noqa: E402
@@ -34,6 +35,7 @@ CONCRETE = (
     "serverless, ce qui a stabilise le deploiement pour 3 releases."
 )
 VAGUE = "Oui, j'ai fait un peu de tout."
+NOTHING = "Non, c'est tres clair, merci."
 
 
 class CountingLLM(MockLLMProvider):
@@ -73,6 +75,12 @@ def check_reading():
     _, user = prompts.summary_prompt(
         [{"role": "user", "content": SALARY, "only_asks": True}, {"role": "user", "content": "R"}], "Dev", [], None, None)
     assert f"user (question au recruteur): {SALARY}\nuser: R" in user
+    _, user = prompts.question_prompt("Marc", "", "", "", "Dev", True, False, context)
+    assert "presente l'entreprise" in user and "missions principales" in user
+    system, user = prompts.question_prompt("Marc", "", QUESTIONS, "", "Dev", False, False, context)
+    assert "s'il a des questions" in user and "UNE seule question" not in system
+    _, user = prompts.answer_check_prompt("Marc", QUESTIONS, "Q", "Non merci", "Dev", context, False)
+    assert "n'invente aucun fait" in user and "dis-lui au revoir" in user and "Tu evalues" not in user
     print("OK reperage des questions et consignes au modele")
 
 
@@ -103,10 +111,11 @@ def main():
 
         # --- Seulement une question : reponse, puis la meme question, a chaque etape ---
         session = start()
-        opening = session["messages"][0]["content"]
+        greeting, job, opening = session["messages"][0]["content"].split("\n\n")
+        assert "Je suis Claire" in greeting and "Niji Nantes" in job and "React" in job and "trois semaines" in job, job
         session, last = answer(session, RHYTHM, ["check"])
         assert "trois semaines en entreprise" in last["content"] and "Bonjour" not in last["content"], last
-        assert last["content"].endswith(opening.split(". ")[-1]), last
+        assert last["content"].endswith(f"Revenons à la question : {opening}"), last
         assert session["step"] == 1 and not last["is_followup"] and session["messages"][-2]["only_asks"]
         session, _ = answer(session, CONCRETE, ["question"])
         assert session["step"] == 2
@@ -134,15 +143,28 @@ def main():
         assert session["step"] == session["steps"]
         session, last = answer(session, SALARY, ["check"])
         assert session["status"] == "active", "une question ne termine pas l'entretien"
-        session, last = answer(session, f"{CONCRETE} {RHYTHM}", ["check"])
-        assert session["status"] == "ready_to_end" and "trois semaines" in last["content"] and "Merci" in last["content"]
+        assert not session["your_turn"]
+        session, last = answer(session, f"{CONCRETE} {RHYTHM}", ["check", "question"])
+        assert session["status"] == "active" and session["your_turn"] and session["step"] == session["steps"] == 5
+        assert "trois semaines" in last["content"] and "as-tu des questions" in last["content"], last
+        assert not session["messages"][-2]["only_asks"]
         print("OK reponse et question ensemble, jusqu'a la fin")
+
+        # --- Fin : le candidat pose autant de questions qu'il veut, puis le recruteur dit au revoir ---
+        for asked, expected in ((SALARY, "ne le précise pas"), (RHYTHM, "trois semaines")):
+            session, last = answer(session, asked, ["check"])
+            assert expected in last["content"] and last["content"].endswith("As-tu une autre question ?"), last
+            assert session["status"] == "active" and session["your_turn"] and session["messages"][-2]["only_asks"]
+        session, last = answer(session, NOTHING, ["check"])
+        assert session["status"] == "ready_to_end" and "au revoir" in last["content"], last
+        assert session["messages"][-2]["only_asks"], "« non merci » n'est pas une reponse a juger"
+        print("OK questions du candidat a la fin, puis au revoir")
 
         # --- Fiche ---
         post(f"/api/sessions/{session['id']}/end")
         items = post(f"/api/sessions/{session['id']}/answer-review")["items"]
         said = [a for i in items for a in (i["answer"], *(f["answer"] for f in i["followups"]))]
-        assert RHYTHM not in said and SALARY not in said, said
+        assert not {RHYTHM, SALARY, NOTHING} & {*said}, said
         assert len(items) == 5 and items[0]["question"] == opening and items[0]["answer"] == CONCRETE
         assert [len(i["followups"]) for i in items] == [0, 1, 0, 1, 0], items
 

@@ -41,6 +41,10 @@
 	/** @type {VoiceInterview | null} */
 	let call = null;
 	let step = session.step;
+	/** Les questions du recruteur sont finies : le candidat pose les siennes. */
+	let yourTurn = session.your_turn;
+	/** Le recruteur a dit au revoir : l'appel se ferme dans quelques secondes. */
+	let farewell = false;
 	let seconds = 0;
 	let showText = true;
 	/** Recruteur que l'on entend. @type {string | null} */
@@ -91,7 +95,9 @@
 		return keen === id ? 'Veut rebondir' : "T'écoute";
 	}
 
-	$: caption = !micOn
+	$: caption = farewell
+		? { who: "Dis au revoir, l'appel va se fermer tout seul", text: question.text, color: '#7fe3d4', faded: true }
+		: !micOn
 		? { who: 'Ton micro est coupé', text: 'Réactive-le pour répondre.', color: '#ffc58f', faded: true }
 		: speaking || !answer
 			? {
@@ -181,7 +187,13 @@
 					said[persona] = text;
 				}
 			},
-			onStep: (number) => (step = number),
+			onStep: (number, turn) => {
+				step = number;
+				yourTurn = turn;
+			},
+			onStatus: (state) => {
+				if (state === 'farewell') farewell = true;
+			},
 			onError: (message) => (error = message),
 			onClose: () => {
 				if (call !== current) return; // deja raccroche
@@ -350,7 +362,7 @@
 			<div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-1.5 pt-0.5 text-white">
 				<h1 class="font-display text-lg font-bold">Visio avec {names}</h1>
 				<div class="flex gap-4 text-[14.5px] font-semibold">
-					<span>Question {step} sur {session.steps}</span>
+					<span>{farewell ? "Fin de l'entretien" : yourTurn ? 'À toi de poser tes questions' : `Question ${step} sur ${session.steps}`}</span>
 					<span class="tabular-nums" aria-label="Durée de l'appel">{time}</span>
 				</div>
 			</div>
@@ -403,7 +415,7 @@
 								{jury ? `${names} ont ${eachOne(session.personas)} leur avis.` : `${names} a son avis.`} Ton micro et ta caméra sont
 								éteints.
 							{:else}
-								Tu en étais à la question {step} sur {session.steps}. Tes réponses sont gardées, ton micro et ta caméra sont éteints.
+								{yourTurn ? "C'était à toi de poser tes questions." : `Tu en étais à la question ${step} sur ${session.steps}.`} Tes réponses sont gardées, ton micro et ta caméra sont éteints.
 							{/if}
 						</p>
 						<div class="mt-2 flex flex-wrap gap-2.5">
@@ -433,7 +445,7 @@
 				<div class="max-h-40 min-h-[88px] overflow-y-auto rounded-2xl bg-[#17332f] px-5 py-3.5">
 					<div class="text-[14.5px] font-semibold" style="color:{caption.color}">{caption.who}</div>
 					<p class="mt-1 text-[18px] leading-snug" style="color:{caption.faded || !showText ? '#cfe3df' : '#fff'}">
-						{showText || !micOn ? caption.text : 'Le texte est caché.'}
+						{showText || (!micOn && !farewell) ? caption.text : 'Le texte est caché.'}
 					</p>
 				</div>
 				<div class="flex flex-wrap justify-center gap-2.5">
@@ -461,13 +473,13 @@
 					<button type="button" on:click={() => (showText = !showText)} class="{CONTROL} bg-[#1f423d]">
 						<CallIcon name="text" size={22} />{showText ? 'Cacher le texte' : 'Afficher le texte'}
 					</button>
-					<button type="button" on:click={() => leave('left')} class="{CONTROL} bg-[#c2321f]">
+					<button type="button" on:click={() => leave(call?.finished ? 'done' : 'left')} class="{CONTROL} bg-[#c2321f]">
 						<CallIcon name="hangup" size={22} />Raccrocher
 					</button>
 				</div>
 			{/if}
 		</div>
-		{#if stage !== 'done' && !ending}
+		{#if stage !== 'done' && !ending && !farewell}
 			<div class="pt-2 text-center">
 				<button type="button" on:click={writeInstead} class="min-h-11 px-3 text-sm font-semibold text-teal-700">
 					Continuer à l'écrit
