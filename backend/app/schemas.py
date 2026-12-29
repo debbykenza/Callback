@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, model_validator
 
 from app.interview_options import Difficulty, Duration, Focus, Language
 
@@ -120,9 +120,16 @@ class SettingsModel(BaseModel):
 class SessionCreateIn(BaseModel):
     cv_id: str
     job_offer_id: str
-    persona: str
-    second_persona: str | None = None  # entretien devant un jury de deux
+    personas: list[str]  # un recruteur, ou un jury : le premier ouvre l'entretien
     settings: SettingsModel = SettingsModel()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _former_fields(cls, data):
+        """Une page ouverte avant la mise a jour envoie encore persona et second_persona."""
+        if isinstance(data, dict) and "personas" not in data and "persona" in data:
+            return {**data, "personas": [p for p in (data["persona"], data.get("second_persona")) if p]}
+        return data
 
 
 class MessageOut(BaseModel):

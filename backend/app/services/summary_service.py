@@ -20,7 +20,7 @@ def generate_summary(db: Session, session: InterviewSession) -> InterviewSummary
     )
     opinions = result.get("opinions") or []
     if len(opinions) > 1:
-        # La note du jury est la moyenne des deux : la fiche les affiche cote a cote.
+        # La note du jury est la moyenne de ses membres : la fiche les affiche cote a cote.
         result["score"] = round(sum(o["score"] for o in opinions) / len(opinions))
 
     summary = InterviewSummary(

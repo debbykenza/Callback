@@ -132,7 +132,7 @@
 				<span class="mono" style="font-size: 12px; color: var(--teal);">03</span>
 				<h3 style="font-size: 17px; margin: 12px 0 10px;">En visio, seul ou devant un jury</h3>
 				<p style="font-size: 14px; color: var(--ink-soft); line-height: 1.6;">
-					Un échange à voix haute avec un recruteur, ou deux qui se relaient et rebondissent sur tes réponses.
+					Un échange à voix haute avec un recruteur, ou un jury qui se relaie et rebondit sur tes réponses.
 					Ta caméra reste dans ton navigateur : jamais envoyée ni enregistrée.
 				</p>
 			</div>
@@ -168,7 +168,7 @@
 					<div class="roadmap-node"><span class="mono" style="color: var(--teal); font-weight: 700; font-size: 14px;">02</span></div>
 					<h3 style="font-size: 18px;">Choisis qui sera en face de toi</h3>
 					<p style="font-size: 14px; color: var(--ink-soft); line-height: 1.6;">
-						Un recruteur ou un jury de deux, parmi quatre recruteurs virtuels, à l'écrit ou en visio.
+						Un recruteur ou un jury de deux à quatre, parmi quatre recruteurs virtuels, à l'écrit ou en visio.
 					</p>
 				</div>
 

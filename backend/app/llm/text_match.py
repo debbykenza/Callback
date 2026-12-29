@@ -146,6 +146,11 @@ def find_questions(text: str) -> list[str]:
     return [s for s in sentences if "?" in s or _ASKS.match(strip_accents(s).replace("’", "'"))]
 
 
+def join_names(names: list[str], word: str = "et") -> str:
+    """« Claire », « Claire et Marc », « Claire, Marc et Léa »."""
+    return f" {word} ".join(part for part in (", ".join(names[:-1]), names[-1]) if part)
+
+
 def shorten(text: str, limit: int = 140) -> str:
     text = " ".join(text.split())
     if len(text) <= limit:

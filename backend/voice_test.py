@@ -138,10 +138,10 @@ def main():
         ).json()
         offer = client.post("/api/offers", json={"raw_text": OFFER}, headers=headers).json()
 
-        def new_interview(second_persona=None):
+        def new_interview(*colleagues):
             return client.post(
                 "/api/sessions",
-                json={"cv_id": cv["id"], "job_offer_id": offer["id"], "persona": "claire", "second_persona": second_persona},
+                json={"cv_id": cv["id"], "job_offer_id": offer["id"], "personas": ["claire", *colleagues]},
                 headers=headers,
             ).json()
 
@@ -356,6 +356,27 @@ def main():
         summary = client.post(f"/api/sessions/{jury['id']}/end", headers=headers).json()
         assert [o["persona"] for o in summary["opinions"]] == ["claire", "marc"]
         print("OK le jury se relaie, chacun avec sa voix")
+
+        # --- A trois, le tour passe toujours au suivant, qui sait qui vient de poser la question ---
+        trio = new_interview("lea", "marc")
+        fake = install(
+            [says("Bonjour."), END_OF_TURN],
+            [heard("Je suis etudiant."), step(1), says("Parle-moi de React."), END_OF_TURN],
+            [heard("Un projet."), says("Un exemple ?"), END_OF_TURN],
+            [],
+        )
+        with call(trio) as ws:
+            ws.send_json({"type": "auth", "token": token})
+            read_until(ws, type="transcript", text="Un exemple ?")
+            read_until(ws, type="speaker", persona="claire")
+            ws.send_json({"type": "end"})
+            read_until_close(ws)
+        said = [m["persona"] for m in reload(trio)["messages"] if m["role"] == "assistant"]
+        assert said == ["claire", "lea", "marc"], said
+        for config, asker in zip(fake.configs[1:], ("Claire", "Léa", "Marc")):
+            assert f"la question de {asker}. Ensuite" in config.system_instruction, asker
+        assert "Vous etes 3" in fake.configs[0].system_instruction
+        print("OK un jury de trois se relaie dans l'ordre")
 
     voice_service.SessionLocal.kw["bind"].dispose()
     print("\nVOICE TEST OK")

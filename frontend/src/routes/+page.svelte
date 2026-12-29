@@ -14,8 +14,7 @@
 
 	/** @type {import('$lib/personas.js').Persona[]} */
 	let personas = [];
-	let jury = false;
-	/** Un recruteur, ou deux pour un jury : le premier ouvre l'entretien. @type {string[]} */
+	/** Un recruteur, ou plusieurs pour un jury : le premier choisi ouvre l'entretien. @type {string[]} */
 	let picked = [];
 	let offerText = '';
 	let readingOffer = false;
@@ -41,26 +40,14 @@
 	onMount(async () => {
 		try {
 			personas = (await listPersonas()).filter((p) => !p.retired);
-			picked = personas.slice(0, 1).map((p) => p.id);
 		} catch (e) {
 			error = e.message;
 		}
 	});
 
-	/** @param {boolean} wanted */
-	function setJury(wanted) {
-		if (wanted === jury) return;
-		jury = wanted;
-		const [first] = picked;
-		const second = personas.find((p) => p.id !== first)?.id;
-		picked = jury && second ? [first, second] : [first];
-	}
-
-	/** Dans un jury, un nouveau choix remplace le second ; recliquer sur le second lui fait ouvrir l'entretien. @param {string} id */
-	function pick(id) {
-		if (!jury) picked = [id];
-		else if (picked[1] === id) picked = [id, picked[0]];
-		else if (picked[0] !== id) picked = [picked[0], id];
+	/** @param {string} id */
+	function toggle(id) {
+		picked = picked.includes(id) ? picked.filter((other) => other !== id) : [...picked, id];
 	}
 
 	// Un lien seul n'est pas une offre : il faut d'abord le lire.
@@ -70,9 +57,12 @@
 	// Une analyse ne reste affichee que pour le CV et l'offre en cours.
 	$: match = analysis && analysis.cvId === cvId && analysis.text === offerText ? analysis.result : null;
 
+	$: jury = picked.length > 1;
 	$: secondRole = settings.difficulty === 'easy' ? 'Prend le relais' : 'Rebondit et relance';
 	$: names = personaNames(picked, personas);
-	$: [firstName, secondName] = picked.map((id) => personaNames([id], personas));
+	$: firstName = personaNames(picked.slice(0, 1), personas);
+	$: otherNames = personaNames(picked.slice(1), personas);
+	$: several = picked.length > 2;
 
 	/** Envoie l'offre, sauf si elle l'a deja ete, et renvoie son identifiant. @param {string} text */
 	async function saveOffer(text) {
@@ -171,26 +161,15 @@
 	</section>
 
 	<section class="mb-8">
-		<div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+		<div class="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
 			<h2 class="font-display text-[19px] font-bold text-teal-900">Qui te fait passer l'entretien ?</h2>
-			<div class="flex rounded-xl bg-[#e0ecea] p-1">
-				{#each [{ value: false, label: 'Un recruteur' }, { value: true, label: 'Un jury de deux' }] as option}
-					<button
-						type="button"
-						aria-pressed={jury === option.value}
-						on:click={() => setJury(option.value)}
-						class="min-h-11 rounded-[9px] px-5 text-sm font-semibold text-teal-900 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-teal-600"
-						class:bg-white={jury === option.value}
-					>
-						{option.label}
-					</button>
-				{/each}
-			</div>
+			<p aria-live="polite" class="text-sm font-semibold text-teal-700">
+				{!picked.length ? '' : jury ? `Jury de ${picked.length} personnes` : 'Tête-à-tête'}
+			</p>
 		</div>
 		<p class="mb-4 text-sm text-[#55716d]">
-			{jury
-				? "Deux recruteurs se partagent les questions et rebondissent sur ce que tu dis à l'autre."
-				: "Une seule personne mène tout l'entretien. Sa voix et son style changent selon ton choix."}
+			Choisis une personne pour un tête-à-tête, ou plusieurs pour un jury, jusqu'à {personas.length || 4}. La première que tu choisis
+			ouvre l'entretien.
 		</p>
 		<div class="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
 			{#each personas as persona (persona.id)}
@@ -198,7 +177,7 @@
 					{persona}
 					selected={picked.includes(persona.id)}
 					role={!jury ? "Mène l'entretien" : picked[0] === persona.id ? "Ouvre l'entretien" : secondRole}
-					onSelect={pick}
+					onSelect={toggle}
 				/>
 			{/each}
 		</div>
@@ -215,20 +194,22 @@
 		<SettingsPicker bind:settings />
 	</div>
 
-	{#if picked.length}
+	{#if personas.length}
 		<section class="flex flex-wrap items-center gap-x-7 gap-y-5 rounded-[20px] bg-teal-100 px-6 py-6 sm:px-7">
-			<PersonaAvatar ids={picked} size={88} />
+			{#if picked.length}<PersonaAvatar ids={picked} size={several ? 72 : 88} />{/if}
 			<div class="min-w-0 flex-1 basis-72">
 				<h2 class="font-display text-[22px] font-bold leading-tight text-teal-900">
-					{names} {jury ? "t'attendent" : "t'attend"}
+					{#if picked.length}{names} {jury ? "t'attendent" : "t'attend"}{:else}Choisis qui sera en face de toi{/if}
 				</h2>
 				<p class="mt-1.5 text-[15px] text-teal-900">
-					{#if !jury}
+					{#if !picked.length}
+						Une personne, ou plusieurs pour un jury.
+					{:else if !jury}
 						{firstName} pose toutes les questions.
 					{:else if settings.difficulty === 'easy'}
-						{firstName} ouvre l'entretien. {secondName} écoute, puis prend le relais.
+						{firstName} ouvre l'entretien. {otherNames} {several ? 'prennent le relais chacun leur tour.' : 'écoute, puis prend le relais.'}
 					{:else}
-						{firstName} ouvre l'entretien. {secondName} écoute, puis te relance sur tes réponses.
+						{firstName} ouvre l'entretien. {otherNames} {several ? 'prennent la suite et te relancent sur tes réponses.' : 'écoute, puis te relance sur tes réponses.'}
 					{/if}
 				</p>
 				<p class="mt-1.5 text-sm text-[#2c5752]">

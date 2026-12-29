@@ -5,7 +5,7 @@
 	import { browser } from '$app/environment';
 	import { getSession, sendAnswer, endSession, listPersonas } from '$lib/api.js';
 	import { auth } from '$lib/auth.js';
-	import { personaLook, personaNames } from '$lib/personas.js';
+	import { eachOne, personaLook, personaNames } from '$lib/personas.js';
 	import { settingsLabel } from '$lib/settings.js';
 	import PersonaAvatar from '$lib/components/PersonaAvatar.svelte';
 	import Visio from '$lib/components/Visio.svelte';
@@ -55,6 +55,7 @@
 
 	$: isOver = session && session.status !== 'active';
 	$: jury = session?.personas.length > 1;
+	$: crowded = session?.personas.length > 2;
 	$: names = session ? personaNames(session.personas, personas) : '';
 	$: userInitial = ($auth.user?.name?.trim()?.[0] || $auth.user?.email?.[0] || '?').toUpperCase();
 	$: lastSpeaker = session?.messages.filter((/** @type {any} */ m) => m.role === 'assistant').at(-1)?.persona;
@@ -237,20 +238,22 @@
 				</div>
 			</div>
 
-			<div class="grid gap-3 {jury ? 'grid-cols-2' : ''}">
+			<div class="grid gap-2 sm:gap-3" style="grid-template-columns:repeat({session.personas.length}, minmax(0, 1fr))">
 				{#each session.personas as persona (persona)}
 					{@const meta = personas.find((p) => p.id === persona)}
 					{@const look = personaLook(persona)}
 					{@const active = persona === lastSpeaker && !isOver}
 					<div
-						class="flex items-center gap-3.5 rounded-2xl border-2 px-3.5 py-3 sm:px-4 {jury ? 'flex-col text-center sm:flex-row sm:text-left' : ''}"
+						class="flex items-center rounded-2xl border-2 {crowded ? 'gap-1.5 px-1.5 py-2 sm:gap-3 sm:px-3' : 'gap-3.5 px-3.5 py-3 sm:px-4'} {jury
+							? 'flex-col text-center sm:flex-row sm:text-left'
+							: ''}"
 						style="background:{active ? look.bubble : '#fff'}; border-color:{active ? look.color : '#dde9e7'}"
 					>
-						<PersonaAvatar ids={[persona]} size={jury ? 68 : 60} />
+						<PersonaAvatar ids={[persona]} size={crowded ? 48 : jury ? 68 : 60} />
 						<div class="min-w-0">
-							<div class="font-display text-lg font-bold leading-snug text-teal-900">{meta?.name ?? persona}</div>
+							<div class="font-display font-bold leading-snug text-teal-900 {crowded ? 'text-base' : 'text-lg'}">{meta?.name ?? persona}</div>
 							<div class="text-[13.5px] leading-snug text-[#45605c] {jury ? 'hidden sm:block' : ''}">{meta?.title ?? ''}</div>
-							<div class="mt-0.5 text-[13.5px] font-semibold leading-snug" style="color:{look.ink}">{statusOf(persona)}</div>
+							<div class="mt-0.5 text-[13.5px] font-semibold leading-snug {crowded ? 'hidden sm:block' : ''}" style="color:{look.ink}">{statusOf(persona)}</div>
 						</div>
 					</div>
 				{/each}
@@ -305,7 +308,7 @@
 						{#if ending}
 							{jury ? `${names} se concertent sur ton bilan…` : `${names} rédige ton bilan…`}
 						{:else}
-							L'entretien est terminé. {jury ? `${names} ont chacun leur avis.` : `${names} a son avis.`}
+							L'entretien est terminé. {jury ? `${names} ont ${eachOne(session.personas)} leur avis.` : `${names} a son avis.`}
 						{/if}
 					</span>
 					<button

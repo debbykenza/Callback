@@ -98,7 +98,8 @@ class InterviewContext(TypedDict):
     # jury, "speaker" est le prenom du recruteur qui a parle.
     history: list[dict]
     settings: NotRequired[InterviewSettings]  # DEFAULT_SETTINGS si absent (demo)
-    colleague: NotRequired[Colleague]  # l'autre membre du jury, qui a pose la derniere question
+    # Les autres membres du jury, en commencant par celui qui a pose la derniere question.
+    colleagues: NotRequired[list[Colleague]]
     reply: NotRequired[str]  # ce que le recruteur vient de repondre a une question du candidat
 
 

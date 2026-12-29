@@ -1,7 +1,7 @@
 # L’entrevue — coach d'entretien IA
 
 Simulateur d'entretien d'embauche : tu donnes une offre (texte, PDF ou lien), tu donnes ton CV, tu
-choisis un recruteur virtuel ou un jury de deux, et l'IA mène un entretien qui s'adapte à tes
+choisis un recruteur virtuel ou un jury de deux à quatre, et l'IA mène un entretien qui s'adapte à tes
 réponses (relance si tu restes trop vague, question suivante sinon). À la fin,
 tu obtiens une fiche récapitulative (points forts / points à travailler /
 notes par critère), et un historique de tous tes entretiens passés.
@@ -62,7 +62,7 @@ pour la configuration et les limites à connaître.
   entretien avec les mêmes CV/offre/persona/réglages.
 - **Fournisseur LLM interchangeable** : le code ne dépend d'aucun fournisseur
   en particulier (voir [Fournisseurs LLM](#fournisseurs-llm) plus bas).
-- **Jury de deux recruteurs**, à l'écrit comme en visio : ils parlent à tour de
+- **Jury de deux à quatre recruteurs**, au choix, à l'écrit comme en visio : ils parlent à tour de
   rôle. Celui qui vient d'écouter ta réponse à son collègue relance ou pose la
   question suivante, sans appel LLM de plus qu'avec un seul recruteur. Le bilan
   donne l'avis et la note de chacun, puis ce qui les a départagés. Données dans
@@ -226,7 +226,7 @@ partagent la même limite. Tests : `backend/demo_test.py` et `e2e/test_demo.mjs`
   `python dashboard_test.py`.
 - `backend/settings_test.py` : réglages d'entretien et analyse CV / offre, sur une
   base créée avant ces fonctionnalités. `python settings_test.py`.
-- `backend/jury_test.py` : jury de deux recruteurs et avis de chacun, sur une base
+- `backend/jury_test.py` : jury de deux à quatre recruteurs et avis de chacun, sur une base
   créée avant cette fonctionnalité. `python jury_test.py`.
 - `backend/import_test.py` : offre en PDF ou par lien, adresses internes refusées, CV
   enregistrés et leur suppression. `python import_test.py`.
@@ -344,11 +344,11 @@ Pendant l'appel, tu peux couper le micro ou la caméra, réécouter la dernière
 question (sans nouvel appel à Gemini), cacher le texte, raccrocher, puis reprendre
 en visio ou à l'écrit.
 
-### Deux voix pour le jury
+### Une voix par membre du jury
 
 Une session Gemini Live n'a qu'une voix. Le backend ouvre donc une session par
-prise de parole : dès qu'un recruteur a fini sa question, il ouvre celle de son
-collègue, qui entend ta réponse et réagit avec sa propre voix. Ce que tu dis pendant
+prise de parole : dès qu'un recruteur a fini sa question, il ouvre celle du
+suivant, qui entend ta réponse et réagit avec sa propre voix. Ce que tu dis pendant
 l'ouverture est gardé, puis envoyé.
 
 ### Configuration

@@ -22,6 +22,7 @@ from app.llm.base import InterviewContext
 from app.llm.factory import get_embedding_provider, get_llm_provider
 from app.llm.text_match import find_questions, looks_like_list, mentions, stems
 from app.models import (
+    MAX_RECRUITERS,
     PERSONAS,
     CV,
     CVChunk,
@@ -46,8 +47,8 @@ END_MESSAGES = {
     "en": "Thank you for your answers, that's all for today. You can now end the interview to see your summary.",
 }
 JURY_END_MESSAGES = {
-    "fr": "Merci pour tes réponses. {colleague} et moi avons ce qu'il nous faut : notre bilan est prêt.",
-    "en": "Thank you for your answers. {colleague} and I have everything we need: our summary is ready.",
+    "fr": "Merci pour tes réponses. {colleagues} et moi avons ce qu'il nous faut : notre bilan est prêt.",
+    "en": "Thank you for your answers. {colleagues} and I have everything we need: our summary is ready.",
 }
 # Valeurs mises par l'extraction quand l'offre ne nomme pas l'entreprise.
 COMPANY_PLACEHOLDERS = {"Entreprise", "Entreprise non precisee"}
@@ -104,13 +105,14 @@ def followups_done(session: InterviewSession) -> int:
 def next_speaker(personas: list[str], last_speaker: str | None) -> str:
     """Les membres d'un jury parlent a tour de role : celui qui vient d'ecouter la reponse a son
     collegue relance ou pose la question suivante."""
-    if last_speaker is None or len(personas) == 1:
+    if last_speaker not in personas:
         return personas[0]
-    return personas[1] if last_speaker == personas[0] else personas[0]
+    return personas[(personas.index(last_speaker) + 1) % len(personas)]
 
 
-def colleague_of(personas: list[str], speaker: str) -> str | None:
-    return next((p for p in personas if p != speaker), None)
+def colleagues_of(personas: list[str], speaker: str, asker: str | None = None) -> list[str]:
+    """Les autres membres du jury, en commencant par `asker`, qui a pose la question en cours."""
+    return sorted((p for p in personas if p != speaker), key=lambda p: p != asker)
 
 
 def new_message(session: InterviewSession, content: str, speaker: str | None, is_followup: bool = False) -> Message:
@@ -152,7 +154,7 @@ def _retrieve_cv_context(db: Session, cv_id: str, skill: str) -> str:
 
 
 def _build_context(
-    job_offer: JobOffer, cv: CV, history: list[dict], settings: InterviewSettings, colleague: str | None
+    job_offer: JobOffer, cv: CV, history: list[dict], settings: InterviewSettings, colleagues: list[str]
 ) -> InterviewContext:
     context: InterviewContext = {
         "company": "" if job_offer.company in COMPANY_PLACEHOLDERS else job_offer.company,
@@ -162,8 +164,8 @@ def _build_context(
         "history": history,
         "settings": settings,
     }
-    if colleague:
-        context["colleague"] = {"name": PERSONAS[colleague]["name"], "title": PERSONAS[colleague]["title"]}
+    if colleagues:
+        context["colleagues"] = [{"name": PERSONAS[p]["name"], "title": PERSONAS[p]["title"]} for p in colleagues]
     return context
 
 
@@ -171,16 +173,19 @@ def create_session(
     db: Session,
     cv_id: str,
     job_offer_id: str,
-    persona: str,
+    personas: list[str],
     user_id: str,
     settings: InterviewSettings = DEFAULT_SETTINGS,
-    second_persona: str | None = None,
 ) -> InterviewSession:
-    for chosen in (persona, second_persona):
-        if chosen is not None and chosen not in PERSONAS:
+    """`personas` : un recruteur, ou un jury. Le premier ouvre l'entretien."""
+    if not 1 <= len(personas) <= MAX_RECRUITERS:
+        raise ValueError(f"Choisis entre un et {MAX_RECRUITERS} recruteurs.")
+    for chosen in personas:
+        if chosen not in PERSONAS:
             raise ValueError(f"Persona inconnue : {chosen}")
-    if second_persona == persona:
-        raise ValueError("Choisis deux recruteurs différents pour ton jury.")
+    if len(set(personas)) < len(personas):
+        raise ValueError("Choisis des recruteurs différents pour ton jury.")
+    first, *others = personas
 
     cv = db.get(CV, cv_id)
     job_offer = db.get(JobOffer, job_offer_id)
@@ -196,18 +201,18 @@ def create_session(
         user_id=user_id,
         cv_id=cv_id,
         job_offer_id=job_offer_id,
-        persona=persona,
+        persona=first,
         slots=slots,
         current_slot_index=0,
         status="active",
         settings_row=SessionSettings(**settings),
-        jury_row=SessionJury(second_persona=second_persona) if second_persona else None,
+        jury_row=SessionJury(others=",".join(others)) if others else None,
     )
     db.add(session)
     db.flush()
 
     llm = get_llm_provider()
-    persona_meta = PERSONAS[persona]
+    persona_meta = PERSONAS[first]
     question = llm.generate_question(
         persona_name=persona_meta["name"],
         persona_tag=persona_meta["tag"],
@@ -216,9 +221,9 @@ def create_session(
         job_title=job_offer.title,
         is_opening=True,
         is_closing=False,
-        context=_build_context(job_offer, cv, history=[], settings=settings, colleague=second_persona),
+        context=_build_context(job_offer, cv, history=[], settings=settings, colleagues=others),
     )
-    db.add(new_message(session, question, persona))
+    db.add(new_message(session, question, first))
     db.commit()
     db.refresh(session)
     return session
@@ -249,7 +254,7 @@ def submit_answer(db: Session, session: InterviewSession, content: str) -> Inter
     settings = session.settings
     last_speaker = next((m.persona for m in reversed(session.messages) if m.role == "assistant"), None)
     speaker = next_speaker(session.personas, last_speaker)
-    colleague = colleague_of(session.personas, speaker)
+    colleagues = colleagues_of(session.personas, speaker, last_speaker)
     persona_meta = PERSONAS[speaker]
     job_offer = db.get(JobOffer, session.job_offer_id)
     cv = db.get(CV, session.cv_id)
@@ -257,7 +262,7 @@ def submit_answer(db: Session, session: InterviewSession, content: str) -> Inter
     history = history_of(session)
     previous_question = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
     history.append({"role": "user", "content": content})
-    context = _build_context(job_offer, cv, history, settings, colleague)
+    context = _build_context(job_offer, cv, history, settings, colleagues)
 
     answer = new_message(session, content, speaker=None)
     db.add(answer)
@@ -302,8 +307,8 @@ def submit_answer(db: Session, session: InterviewSession, content: str) -> Inter
     if session.current_slot_index >= len(session.slots):
         session.status = "ready_to_end"
         goodbye = (
-            JURY_END_MESSAGES[settings["language"]].format(colleague=PERSONAS[colleague]["name"])
-            if colleague
+            JURY_END_MESSAGES[settings["language"]].format(colleagues=", ".join(PERSONAS[p]["name"] for p in colleagues))
+            if colleagues
             else END_MESSAGES[settings["language"]]
         )
         db.add(new_message(session, _join(reply, goodbye), speaker))
@@ -339,8 +344,7 @@ def clone_session(db: Session, session: InterviewSession) -> InterviewSession:
         db,
         session.cv_id,
         session.job_offer_id,
-        session.persona,
+        session.personas,
         user_id=session.user_id,
         settings=session.settings,
-        second_persona=colleague_of(session.personas, session.persona),
     )

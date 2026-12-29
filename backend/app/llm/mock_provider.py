@@ -34,6 +34,7 @@ from app.llm.text_match import (
     find_questions,
     find_skills,
     is_known_skill,
+    join_names,
     looks_like_list,
     mentions,
     shorten,
@@ -177,8 +178,8 @@ class MockLLMProvider(LLMProvider):
         asked = " ".join(m["content"] for m in context["history"] if m["role"] == "assistant")
         job = self._job_label(job_title)
         if is_opening:
-            colleague = context.get("colleague")
-            beside = f", et voici {colleague['name']}, {_lower_first(colleague['title'])}" if colleague else ""
+            colleagues = [f"{c['name']}, {_lower_first(c['title'])}" for c in context.get("colleagues", [])]
+            beside = f", et voici {' ; '.join(colleagues)}" if colleagues else ""
             return (
                 f"Bonjour, merci de prendre le temps. Je suis {persona_name}{beside}. Peux-tu commencer par te "
                 f"presenter et me dire ce qui, dans ton parcours, t'amene vers le poste {job} ?"
@@ -193,8 +194,8 @@ class MockLLMProvider(LLMProvider):
     ) -> str:
         job = self._job_label(job_title).replace("« ", "“").replace(" »", "”")
         if is_opening:
-            colleague = context.get("colleague")
-            beside = f", and this is {colleague['name']}, who will also be asking you questions" if colleague else ""
+            names = [c["name"] for c in context.get("colleagues", [])]
+            beside = f", and this is {join_names(names, 'and')}, who will also be asking you questions" if names else ""
             return (
                 f"Hello, thank you for your time. I'm {persona_name}{beside}. Could you introduce yourself and tell me "
                 f"what in your background brings you to the {job} position?"
@@ -437,22 +438,26 @@ class MockLLMProvider(LLMProvider):
             ),
             "",
         )
-        opinions = [
-            {
-                "persona": panel[0]["id"],
-                "score": round((clarity + structure) / 2) if len(panel) > 1 else score,
-                "quote": "Le discours est clair, et je vois le lien avec le poste.",
-                "liked": f"Tu as pris le temps d'expliquer : « {best} »",
-                "missed": "Dis plus tôt ce que tu cherches dans ce poste, et pourquoi chez nous.",
-                "criteria": [{"label": "Communication", "value": clarity}, {"label": "Structure", "value": structure}],
-            }
-        ]
-        if len(panel) > 1:
-            opinions.append(
-                {
-                    "persona": panel[1]["id"],
+        # Deux regards en alternance : la clarte du discours, puis la precision des reponses.
+        opinions = []
+        for index, member in enumerate(panel):
+            again = index > 1
+            if index % 2 == 0:
+                opinion = {
+                    "score": round((clarity + structure) / 2) if len(panel) > 1 else score,
+                    "quote": "On suit bien son parcours." if again else "Le discours est clair, et je vois le lien avec le poste.",
+                    "liked": f"Tu as pris le temps d'expliquer : « {best} »",
+                    "missed": "Dis plus tôt ce que tu cherches dans ce poste, et pourquoi chez nous.",
+                    "criteria": [{"label": "Communication", "value": clarity}, {"label": "Structure", "value": structure}],
+                }
+            else:
+                opinion = {
                     "score": round((followups + structure) / 2) if weak else followups,
-                    "quote": "J'ai dû demander des précisions." if weak else "Les réponses vont assez vite au concret.",
+                    "quote": (
+                        ("Certaines réponses restent trop générales." if again else "J'ai dû demander des précisions.")
+                        if weak
+                        else ("Les exemples sont précis." if again else "Les réponses vont assez vite au concret.")
+                    ),
                     "liked": f"Cette réponse donne de quoi creuser : « {best} »",
                     "missed": (
                         f"« {weak} » ne me suffit pas : il me faut un exemple et un résultat."
@@ -461,8 +466,8 @@ class MockLLMProvider(LLMProvider):
                     ),
                     "criteria": [{"label": "Précision des réponses", "value": followups}],
                 }
-            )
-        names = " et ".join(m["name"] for m in panel)
+            opinions.append({"persona": member["id"], **opinion})
+        names = join_names([m["name"] for m in panel])
         if weak:
             highlight = f"Ta réponse « {weak} ». Donne tout de suite le contexte, ce que tu as fait, puis le résultat."
         elif len(panel) > 1:

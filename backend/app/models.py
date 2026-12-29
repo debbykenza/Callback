@@ -77,6 +77,10 @@ PERSONAS = {
 }
 
 
+# Il faut au moins une question par membre : l'entretien le plus court en a quatre.
+MAX_RECRUITERS = 4
+
+
 class InterviewSession(Base):
     __tablename__ = "interview_sessions"
 
@@ -111,8 +115,8 @@ class InterviewSession(Base):
 
     @property
     def personas(self) -> list[str]:
-        """Un recruteur, ou les deux membres du jury, celui qui ouvre l'entretien en premier."""
-        return [self.persona, self.jury_row.second_persona] if self.jury_row else [self.persona]
+        """Un recruteur, ou les membres du jury dans l'ordre de parole : le premier ouvre l'entretien."""
+        return [self.persona, *self.jury_row.others.split(",")] if self.jury_row else [self.persona]
 
     @property
     def job_title(self) -> str:
@@ -142,13 +146,15 @@ class SessionSettings(Base):
 
 
 class SessionJury(Base):
-    """Second recruteur d'un entretien devant un jury ; pas de ligne pour un entretien a un seul
+    """Les autres recruteurs d'un entretien devant un jury ; pas de ligne pour un entretien a un seul
     recruteur. Table a part pour la meme raison que SessionSettings."""
 
     __tablename__ = "session_juries"
 
     session_id: Mapped[str] = mapped_column(ForeignKey("interview_sessions.id"), primary_key=True)
-    second_persona: Mapped[str] = mapped_column(String)
+    # « marc » ou « marc,lea ». La colonne garde le nom qu'elle avait quand un jury comptait deux
+    # personnes : create_all ne renomme rien dans une base existante.
+    others: Mapped[str] = mapped_column("second_persona", String)
 
 
 class CVOfferMatch(Base):

@@ -2,7 +2,7 @@
 	import { createEventDispatcher, onDestroy, tick } from 'svelte';
 	import { API_BASE } from '$lib/api.js';
 	import { auth, getToken } from '$lib/auth.js';
-	import { personaLook, personaNames } from '$lib/personas.js';
+	import { eachOne, personaLook, personaNames } from '$lib/personas.js';
 	import { settingOption } from '$lib/settings.js';
 	import { MicMeter, VoiceInterview, wsUrlFor } from '$lib/voice.js';
 	import CallIcon from './CallIcon.svelte';
@@ -65,13 +65,14 @@
 	}
 
 	$: jury = session.personas.length > 1;
+	$: size = session.personas.length;
 	$: names = personaNames(session.personas, personas);
 	$: people = /** @type {import('$lib/personas.js').Persona[]} */ (
 		session.personas.map((/** @type {string} */ id) => personas.find((p) => p.id === id))
 	);
 	$: initial = ($auth.user?.name?.trim()?.[0] || $auth.user?.email?.[0] || '?').toUpperCase();
 	// Les membres du jury parlent a tour de role : on sait qui reagira a cette reponse.
-	$: next = session.personas.find((/** @type {string} */ id) => id !== question.persona) ?? null;
+	$: next = session.personas[(session.personas.indexOf(question.persona) + 1) % session.personas.length];
 	$: eager = jury && stage === 'call' && !speaking && answer.split(' ').length > 6 ? next : null;
 	$: time = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 	$: hint = !micOn
@@ -244,6 +245,13 @@
 		current?.stop();
 	});
 
+	/** Place des recruteurs selon leur nombre. Le mode ordinateur les range dans la colonne de droite. @type {Record<number, string>} */
+	const JURY_GRID = {
+		2: 'h-40 grid-cols-2 sm:h-full sm:grid-cols-1 sm:grid-rows-2',
+		3: 'h-36 grid-cols-3 sm:h-full sm:grid-cols-1 sm:grid-rows-3',
+		4: 'h-64 grid-cols-2 grid-rows-2 sm:h-full'
+	};
+
 	const CONTROL =
 		'flex min-h-[60px] max-w-32 flex-1 basis-[84px] flex-col items-center justify-center gap-1 rounded-[14px] px-1 py-1.5 text-[13px] font-semibold leading-tight text-white focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-teal-100 disabled:opacity-40';
 	const TOGGLE =
@@ -350,53 +358,84 @@
 				<div role="alert" class="rounded-xl bg-[#fee2e2] px-4 py-3 text-sm text-[#8a1f1f]">{error}</div>
 			{/if}
 
-			<div class="grid gap-3 {jury ? 'grid-cols-2' : 'sm:grid-cols-2'}">
-				{#each people as persona (persona.id)}
-					<div class={jury ? 'h-48 sm:h-[306px]' : 'h-60 sm:h-[350px]'}>
+			<!-- En jury, le candidat a la plus grande image : a gauche sur ordinateur, sous les recruteurs sur telephone. -->
+			<div class="grid gap-3 {jury ? 'sm:h-[440px] sm:grid-cols-[2fr_1fr]' : 'sm:h-[350px] sm:grid-cols-2'}">
+				<div class="grid min-h-0 gap-2 sm:gap-3 {jury ? `sm:order-2 ${JURY_GRID[size]}` : 'h-60 sm:h-full'}">
+					{#each people as persona (persona.id)}
 						<RecruiterTile
 							{persona}
+							count={size}
 							talking={speaking === persona.id}
 							eager={eager === persona.id}
 							level={voiceLevel}
 							status={statusOf(persona.id, stage, speaking, eager, micOn)}
 						/>
-					</div>
-				{/each}
-				<!-- Toujours la meme tuile : en jury, elle passe sous les recruteurs, a cote du texte. -->
-				<div
-					class="relative overflow-hidden rounded-2xl border-4 bg-[#17332f] transition-colors {jury
-						? 'col-span-2 h-40 sm:col-span-1'
-						: 'h-48 sm:h-[350px]'}"
-					style="border-color:{micOn && !speaking && micLevel > 0.08 ? '#2dd4bf' : 'transparent'}"
-				>
-					<SelfView stream={camera} {initial} />
+					{/each}
+				</div>
+				{#if stage === 'call'}
 					<div
-						class="absolute bottom-2 left-2 flex items-center gap-2 rounded-[10px] bg-[#0b1f1c] px-3 py-1 text-[13.5px] font-semibold text-white"
+						class="relative overflow-hidden rounded-2xl border-4 bg-[#17332f] transition-colors {jury ? 'h-[330px]' : 'h-48'} sm:h-full"
+						style="border-color:{micOn && !speaking && micLevel > 0.08 ? '#2dd4bf' : 'transparent'}"
 					>
-						{#if !micOn}<CallIcon name="mic" off size={16} />{/if}Toi
+						<SelfView stream={camera} {initial} />
+						<div
+							class="absolute bottom-2 left-2 flex items-center gap-2 rounded-[10px] bg-[#0b1f1c] px-3 py-1 text-[15px] font-semibold text-white"
+						>
+							{#if !micOn}<CallIcon name="mic" off size={16} />{/if}Toi
+						</div>
+						{#if micOn && !speaking && micLevel > 0.08}
+							<div class="absolute right-2.5 top-2.5 rounded-[10px] bg-teal-700 px-2.5 py-2"><SoundBars level={micLevel} /></div>
+						{/if}
 					</div>
-					{#if micOn && !speaking && micLevel > 0.08}
-						<div class="absolute right-2.5 top-2.5 rounded-[10px] bg-teal-700 px-2.5 py-2"><SoundBars level={micLevel} /></div>
-					{/if}
-				</div>
-				<div
-					class="max-h-60 min-h-[132px] overflow-y-auto rounded-2xl bg-[#17332f] px-5 py-3.5 {jury
-						? 'col-span-2 sm:col-span-1 sm:h-40'
-						: 'sm:col-span-2'}"
-				>
-					{#if stage === 'call'}
-						<div class="text-[14.5px] font-semibold" style="color:{caption.color}">{caption.who}</div>
-						<p class="mt-1 text-[18px] leading-snug" style="color:{caption.faded || !showText ? '#cfe3df' : '#fff'}">
-							{showText || !micOn ? caption.text : 'Le texte est caché.'}
+				{:else}
+					<div
+						bind:this={panelEl}
+						tabindex="-1"
+						class="flex flex-col items-start justify-center gap-3 rounded-2xl bg-teal-100 px-6 py-8 text-teal-900 focus:outline-none sm:px-10"
+					>
+						<h2 class="font-display text-2xl font-bold leading-tight sm:text-[32px]">
+							{stage === 'done' ? "L'entretien est terminé" : 'Tu as raccroché'}
+						</h2>
+						<p class="max-w-md text-base leading-relaxed sm:text-lg" role="status">
+							{#if ending}
+								{jury ? `${names} se concertent...` : `${names} rédige ton bilan...`}
+							{:else if stage === 'done'}
+								{jury ? `${names} ont ${eachOne(session.personas)} leur avis.` : `${names} a son avis.`} Ton micro et ta caméra sont
+								éteints.
+							{:else}
+								Tu en étais à la question {step} sur {session.steps}. Tes réponses sont gardées, ton micro et ta caméra sont éteints.
+							{/if}
 						</p>
-					{:else}
-						<div class="text-[14.5px] font-semibold text-[#7fe3d4]">Appel terminé</div>
-						<p class="mt-1 text-[18px] leading-snug text-[#cfe3df]">Ton micro et ta caméra sont éteints.</p>
-					{/if}
-				</div>
+						<div class="mt-2 flex flex-wrap gap-2.5">
+							<button
+								type="button"
+								disabled={ending}
+								on:click={() => dispatch('finish')}
+								class="min-h-12 rounded-xl bg-teal-900 px-6 text-[15px] font-semibold text-white disabled:opacity-50"
+							>
+								{jury ? 'Voir le bilan du jury' : 'Voir le bilan'}
+							</button>
+							{#if stage === 'left' && !ending}
+								<button
+									type="button"
+									on:click={() => (stage = 'lobby')}
+									class="min-h-12 rounded-xl border border-[#7fb5ad] bg-white px-5 text-[15px] font-semibold"
+								>
+									Reprendre la visio
+								</button>
+							{/if}
+						</div>
+					</div>
+				{/if}
 			</div>
 
 			{#if stage === 'call'}
+				<div class="max-h-40 min-h-[88px] overflow-y-auto rounded-2xl bg-[#17332f] px-5 py-3.5">
+					<div class="text-[14.5px] font-semibold" style="color:{caption.color}">{caption.who}</div>
+					<p class="mt-1 text-[18px] leading-snug" style="color:{caption.faded || !showText ? '#cfe3df' : '#fff'}">
+						{showText || !micOn ? caption.text : 'Le texte est caché.'}
+					</p>
+				</div>
 				<div class="flex flex-wrap justify-center gap-2.5">
 					<button
 						type="button"
@@ -425,41 +464,6 @@
 					<button type="button" on:click={() => leave('left')} class="{CONTROL} bg-[#c2321f]">
 						<CallIcon name="hangup" size={22} />Raccrocher
 					</button>
-				</div>
-			{:else}
-				<div
-					bind:this={panelEl}
-					tabindex="-1"
-					class="flex flex-wrap items-center justify-between gap-3.5 rounded-2xl bg-teal-100 px-5 py-4 text-teal-900 focus:outline-none"
-				>
-					<p class="min-w-0 flex-1 basis-64 text-[15px] font-semibold" role="status">
-						{#if ending}
-							{jury ? `${names} se concertent...` : `${names} rédige ton bilan...`}
-						{:else if stage === 'done'}
-							L'entretien est terminé. {jury ? `${names} ont chacun leur avis.` : `${names} a son avis.`}
-						{:else}
-							Tu as raccroché à la question {step} sur {session.steps}. Tes réponses sont gardées.
-						{/if}
-					</p>
-					<div class="flex flex-wrap gap-2.5">
-						{#if stage === 'left' && !ending}
-							<button
-								type="button"
-								on:click={() => (stage = 'lobby')}
-								class="min-h-12 rounded-xl border border-[#7fb5ad] bg-white px-5 text-[15px] font-semibold"
-							>
-								Reprendre la visio
-							</button>
-						{/if}
-						<button
-							type="button"
-							disabled={ending}
-							on:click={() => dispatch('finish')}
-							class="min-h-12 rounded-xl bg-teal-900 px-6 text-[15px] font-semibold text-white disabled:opacity-50"
-						>
-							{jury ? 'Voir le bilan du jury' : 'Voir le bilan'}
-						</button>
-					</div>
 				</div>
 			{/if}
 		</div>
