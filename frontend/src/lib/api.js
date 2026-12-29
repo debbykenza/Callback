@@ -170,14 +170,14 @@ export async function matchCvOffer(cvId, jobOfferId) {
 /**
  * @param {string} cvId
  * @param {string} jobOfferId
- * @param {string[]} personas un recruteur, ou deux pour un jury (le premier ouvre l'entretien)
+ * @param {string[]} personas un recruteur, ou plusieurs pour un jury (le premier ouvre l'entretien)
  * @param {import('./settings.js').InterviewSettings} settings
  */
-export async function createSession(cvId, jobOfferId, [persona, secondPersona], settings) {
+export async function createSession(cvId, jobOfferId, personas, settings) {
 	return request('/api/sessions', {
 		method: 'POST',
 		headers: authHeaders({ 'Content-Type': 'application/json' }),
-		body: JSON.stringify({ cv_id: cvId, job_offer_id: jobOfferId, persona, second_persona: secondPersona ?? null, settings })
+		body: JSON.stringify({ cv_id: cvId, job_offer_id: jobOfferId, personas, settings })
 	});
 }
 

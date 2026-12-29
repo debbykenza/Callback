@@ -12,6 +12,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import CondPageBreak, Flowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.interview_options import settings_label
+from app.llm.text_match import join_names
 from app.models import PERSONAS, InterviewSession
 from app.services.answer_review_service import pair_questions
 
@@ -82,7 +83,7 @@ def _footer(canvas, doc):
 
 def build_summary_pdf(session: InterviewSession) -> bytes:
     summary, offer = session.summary, session.job_offer
-    recruiters = " et ".join(PERSONAS.get(p, {}).get("name", p) for p in session.personas)
+    recruiters = join_names([PERSONAS.get(p, {}).get("name", p) for p in session.personas])
     details = " · ".join(
         _text(part) for part in (offer.company, f"avec {recruiters}", session.started_at.strftime("%d/%m/%Y"), settings_label(session.settings)) if part
     )

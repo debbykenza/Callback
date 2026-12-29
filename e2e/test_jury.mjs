@@ -33,6 +33,8 @@ function check(condition, message) {
 	if (!condition) throw new Error(message);
 }
 
+const pick = (page, name) => page.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+
 async function prepare(page) {
 	await page.goto(`${WEB_URL}/`);
 	await page.waitForLoadState('networkidle');
@@ -54,15 +56,20 @@ async function signUp(page) {
 async function writtenJury(page) {
 	console.log("1) Choix d'un jury...");
 	await prepare(page);
+	await see(page, 'Choisis qui sera en face de toi');
+	check(await button(page, "Commencer à l'écrit").isDisabled(), "Personne n'est choisi d'avance.");
+	await pick(page, 'Jade');
+	await see(page, "Jade t'attend");
+	for (const name of ['Marc', 'Claire', 'Léa']) await pick(page, name);
+	await see(page, "Jade, Marc, Claire et Léa t'attendent");
+	await see(page, 'Jury de 4 personnes');
+	await shot(page, '1-choix-quatre');
+	await pick(page, 'Jade');
+	await pick(page, 'Léa');
+	await pick(page, 'Marc');
 	await see(page, "Claire t'attend");
-	await button(page, 'Un jury de deux').click();
-	await see(page, "Claire et Marc t'attendent");
-	await page.getByRole('button', { name: /^Jade/ }).click();
-	await see(page, "Claire et Jade t'attendent");
-	await page.getByRole('button', { name: /^Jade/ }).click(); // reclique : Jade ouvre l'entretien
-	await see(page, "Jade et Claire t'attendent");
-	await page.getByRole('button', { name: /^Claire/ }).click();
-	await page.getByRole('button', { name: /^Marc/ }).click();
+	await see(page, 'Tête-à-tête');
+	await pick(page, 'Marc');
 	await see(page, "Claire et Marc t'attendent");
 	await shot(page, '1-choix');
 
@@ -101,7 +108,7 @@ async function visio(page, { people, label }) {
 	const jury = people.length > 1;
 	console.log(`4) Visio, ${label}...`);
 	await prepare(page);
-	if (jury) await button(page, 'Un jury de deux').click();
+	for (const name of people) await pick(page, name);
 	await button(page, 'Commencer en visio').click();
 	await page.waitForURL(/mode=visio/);
 	await see(page, `en visio`);
@@ -118,8 +125,14 @@ async function visio(page, { people, label }) {
 	await shot(page, `5-appel-${label}`);
 
 	await see(page, 'Question 2 sur 5');
-	await see(page, `${people.at(-1)} pose la question 2.`);
-	await see(page, `${people.at(-1)} te parle`);
+	const second = people[1] ?? people[0];
+	await see(page, `${second} pose la question 2.`);
+	await see(page, `${second} te parle`);
+	const heights = await page.evaluate(() => {
+		const height = (selector) => document.querySelector(selector)?.getBoundingClientRect().height ?? 0;
+		return { me: height('video'), recruiter: height('img[alt$="à l\'écran"]') };
+	});
+	check(!jury || heights.me > heights.recruiter * 1.5, `La caméra du candidat doit être la plus grande : ${JSON.stringify(heights)}`);
 	await shot(page, `6-appel-${label}`);
 
 	await button(page, 'Cacher le texte').click();
@@ -134,17 +147,17 @@ async function visio(page, { people, label }) {
 	await see(page, 'te parle');
 
 	await button(page, 'Raccrocher').click();
-	await see(page, 'Tes réponses sont gardées.');
+	await see(page, 'Tes réponses sont gardées');
 	check((await page.locator('video').count()) === 0, 'La caméra doit être éteinte après avoir raccroché.');
 	await shot(page, `7-raccroche-${label}`);
 	await button(page, "Continuer à l'écrit").click();
-	await see(page, `${people.at(-1)} pose la question 2.`);
+	await see(page, `${second} pose la question 2.`);
 
 	console.log('   -> reprise de la visio jusqu\'a la fin');
 	await button(page, 'Passer en visio').click();
 	await button(page, 'Allumer mon micro').click();
 	await button(page, 'Rejoindre la visio').click();
-	await page.getByText("L'entretien est terminé.").waitFor({ timeout: 90000 });
+	await page.getByRole('heading', { name: "L'entretien est terminé" }).waitFor({ timeout: 90000 });
 	await shot(page, `8-fin-${label}`);
 	await button(page, jury ? 'Voir le bilan du jury' : 'Voir le bilan').click();
 	await page.waitForURL(/\/summary\//);
@@ -167,6 +180,8 @@ try {
 	try {
 		await writtenJury(page);
 		await visio(page, { people: ['Claire', 'Marc'], label: 'jury' });
+		await visio(page, { people: ['Léa', 'Marc', 'Jade'], label: 'trois' });
+		await visio(page, { people: ['Jade', 'Claire', 'Léa', 'Marc'], label: 'quatre' });
 		await visio(page, { people: ['Claire'], label: 'seul' });
 	} catch (err) {
 		await shot(page, 'echec');

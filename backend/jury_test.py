@@ -1,4 +1,4 @@
-"""Teste l'entretien devant un jury de deux recruteurs : base creee avant cette fonctionnalite, tour
+"""Teste l'entretien devant un jury de deux a quatre recruteurs : base creee avant cette fonctionnalite, tour
 de parole, avis de chacun, « Retenter », consignes aux vrais modeles et suppression du compte. La
 visio devant un jury est testee dans voice_test.py.
 
@@ -47,21 +47,25 @@ def check_prompts():
     context = {
         "company": "", "seniority": "", "offer_text": "", "cv_text": "",
         "history": [{"role": "assistant", "content": "Q1", "speaker": "Claire"}, {"role": "user", "content": "R1"}],
-        "colleague": {"name": "Claire", "title": "Ressources humaines"},
+        "colleagues": [{"name": "Claire", "title": "Ressources humaines"}],
     }
     system, user = prompts.answer_check_prompt("Marc", "React", "Q1", "R1", "Dev", context, True)
     assert "toi et Claire (Ressources humaines)" in system
     assert "A la question de Claire « Q1 »" in user and "Claire : Q1" in user, user
     _, opening = prompts.question_prompt("Marc", "", "", "", "Dev", True, False, {**context, "history": []})
     assert "Presente aussi Claire" in opening
-    alone = {k: v for k, v in context.items() if k != "colleague"}
+    trio = {**context, "colleagues": [*context["colleagues"], {"name": "Léa", "title": "Chargée de recrutement"}]}
+    system, user = prompts.answer_check_prompt("Marc", "React", "Q1", "R1", "Dev", trio, True)
+    assert "Vous etes 3" in system and "toi, Claire (Ressources humaines) et Léa (Chargée de recrutement)" in system
+    assert "A la question de Claire « Q1 »" in user, "la premiere de la liste a pose la question"
+    alone = {k: v for k, v in context.items() if k != "colleagues"}
     system, user = prompts.answer_check_prompt("Marc", "React", "Q1", "R1", "Dev", alone, True)
-    assert "Vous etes deux" not in system and "A ta question « Q1 »" in user
+    assert "Vous etes" not in system and "A ta question « Q1 »" in user
 
     system, _ = prompts.summary_prompt([], "Dev", [], None, None)
     assert "opinions" not in system, "la demo n'affiche pas d'avis par recruteur"
     system, _ = prompts.summary_prompt([], "Dev", [], None, PANEL)
-    assert "Claire (Ressources humaines" in system and "separe les deux recruteurs" in system
+    assert "Claire (Ressources humaines" in system and "separe les recruteurs" in system
     system, _ = prompts.summary_prompt([], "Dev", [], None, PANEL[:1])
     assert "retravailler" in system
 
@@ -138,11 +142,11 @@ def main():
         cv = client.post("/api/cv", files={"file": ("cv.pdf", SAMPLE_CV.read_bytes(), "application/pdf")}).json()["id"]
         offer = post("/api/offers", raw_text=OFFER)["id"]
 
-        def start(first="claire", second="marc", code=200, **settings):
-            return post("/api/sessions", code, cv_id=cv, job_offer_id=offer, persona=first, second_persona=second, settings=settings)
+        def start(*personas, code=200, **settings):
+            return post("/api/sessions", code, cv_id=cv, job_offer_id=offer, personas=list(personas), settings=settings)
 
         # --- Tour de parole ---
-        session = start()
+        session = start("claire", "marc")
         assert session["personas"] == ["claire", "marc"] and session["step"] == 1 and session["steps"] == 5
         assert "voici Marc, responsable technique" in session["messages"][0]["content"]
         session = answer(session, CONCRETE)
@@ -158,6 +162,12 @@ def main():
         assert speakers(start("jade", "lea")) == ["jade"]
         start("claire", "claire", code=400)
         start("claire", "inconnu", code=400)
+        start(code=400)
+        start("claire", "marc", "lea", "jade", "hugo", code=400)
+        # Page ouverte avant la mise a jour.
+        former = post("/api/sessions", cv_id=cv, job_offer_id=offer, persona="lea", second_persona="marc")
+        assert former["personas"] == ["lea", "marc"]
+        assert post("/api/sessions", cv_id=cv, job_offer_id=offer, persona="lea")["personas"] == ["lea"]
         print("OK tour de parole")
 
         # --- Bilan ---
@@ -174,9 +184,29 @@ def main():
         assert get("/api/history")[0]["personas"] == ["claire", "marc"]
         assert get("/api/dashboard")["in_progress"][0]["personas"] == ["claire", "marc"]
 
-        empty = start()
+        # --- Jury plus nombreux : chacun parle, dans l'ordre choisi, meme si l'entretien est court ---
+        everyone = ["jade", "marc", "claire", "lea"]
+        session = start(*everyone, duration="short", difficulty="easy")
+        assert session["personas"] == everyone
+        assert all(PERSONAS[p]["name"] in session["messages"][0]["content"] for p in everyone)
+        while session["status"] == "active":
+            session = answer(session, CONCRETE)
+        assert speakers(session) == [*everyone, "jade"]
+        assert "Léa, Marc, Claire et moi" in session["messages"][-1]["content"], session["messages"][-1]["content"]
+        summary = post(f"/api/sessions/{session['id']}/end")
+        assert [o["persona"] for o in summary["opinions"]] == everyone
+        assert summary["score"] == round(sum(o["score"] for o in summary["opinions"]) / 4)
+        assert client.get(f"/api/sessions/{session['id']}/summary.pdf").content.startswith(b"%PDF-")
+        assert post(f"/api/sessions/{session['id']}/retry")["personas"] == everyone
+        trio = start("lea", "claire", "marc")
+        for _ in range(3):
+            trio = answer(trio, VAGUE)
+        assert speakers(trio) == ["lea", "claire", "marc", "lea"]
+        print("OK jury de trois et de quatre")
+
+        empty = start("claire", "marc")
         assert post(f"/api/sessions/{empty['id']}/end")["opinions"] == [], "rien a juger sans reponse"
-        english = start(language="en")
+        english = start("claire", "marc", language="en")
         assert "this is Marc" in english["messages"][0]["content"]
         print("OK bilan, PDF, nouvel essai et tableau de bord")
 

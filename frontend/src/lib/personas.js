@@ -7,7 +7,7 @@
 
 /**
  * color : barres et bandeaux ; bubble et ink : bulle de message et texte sur fond clair ; bright :
- * cadre pendant la visio, sur fond sombre. Deux recruteurs d'un jury doivent se distinguer.
+ * cadre pendant la visio, sur fond sombre. Les recruteurs d'un jury doivent se distinguer.
  * @type {Record<string, PersonaLook>}
  */
 const LOOKS = {
@@ -29,10 +29,23 @@ export function personaInitial(name) {
 	return (name || '?').charAt(0).toUpperCase();
 }
 
-/** « Claire et Marc ». @param {string[]} ids @param {Persona[]} personas */
+/** « Claire, Marc et Léa ». @param {string[]} ids @param {Persona[]} personas */
 export function personaNames(ids, personas) {
-	return ids.map((id) => personas.find((p) => p.id === id)?.name ?? id).join(' et ');
+	return joinNames(ids.map((id) => personas.find((p) => p.id === id)?.name ?? id));
 }
+
+/** @param {(string | undefined)[]} names */
+export function joinNames(names) {
+	return [names.slice(0, -1).join(', '), names.at(-1)].filter(Boolean).join(' et ');
+}
+
+/** « Claire et Léa ont chacune leur avis ». @param {string[]} ids */
+export function eachOne(ids) {
+	return allWomen(ids) ? 'chacune' : 'chacun';
+}
+
+/** @param {string[]} ids */
+const allWomen = (ids) => ids.every((id) => personaLook(id).convinced.endsWith('e'));
 
 /** Avis d'un recruteur d'apres sa note. @param {number} score @returns {'yes' | 'maybe' | 'no'} */
 export function verdict(score) {
@@ -46,22 +59,21 @@ export function verdictLabel(id, score) {
 }
 
 /**
- * Titre de la fiche : « Claire te retient, Marc hésite ».
+ * Titre de la fiche : « Claire et Léa te retiennent, Marc hésite ».
  * @param {{persona: string, score: number}[]} opinions @param {Persona[]} personas
  */
 export function verdictTitle(opinions, personas) {
-	const [first, second] = opinions;
-	const name = (/** @type {string} */ id) => personaNames([id], personas);
-	if (second && verdict(first.score) === verdict(second.score)) {
-		const words = [first, second].map((o) => personaLook(o.persona).convinced.toLowerCase());
-		const convinced = words.every((w) => w.endsWith('e')) ? 'convaincues' : 'convaincus';
-		const verb = { yes: 'te retiennent', maybe: 'hésitent', no: `ne sont pas ${convinced}` }[verdict(first.score)];
-		return `${name(first.persona)} et ${name(second.persona)} ${verb}`;
-	}
-	return opinions
-		.map(({ persona, score }) => {
-			const no = `n'est pas ${personaLook(persona).convinced.toLowerCase()}`;
-			return `${name(persona)} ${{ yes: 'te retient', maybe: 'hésite', no }[verdict(score)]}`;
+	return [...new Set(opinions.map((o) => verdict(o.score)))]
+		.map((result) => {
+			const ids = opinions.filter((o) => verdict(o.score) === result).map((o) => o.persona);
+			const several = ids.length > 1;
+			const convinced = allWomen(ids) ? 'convaincue' : 'convaincu';
+			const verb = {
+				yes: several ? 'te retiennent' : 'te retient',
+				maybe: several ? 'hésitent' : 'hésite',
+				no: several ? `ne sont pas ${convinced}s` : `n'est pas ${convinced}`
+			}[result];
+			return `${personaNames(ids, personas)} ${verb}`;
 		})
 		.join(', ');
 }

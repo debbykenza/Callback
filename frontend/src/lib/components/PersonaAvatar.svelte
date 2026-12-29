@@ -1,7 +1,7 @@
 <script>
 	import { personaInitial, personaLook } from '$lib/personas.js';
 
-	/** Un recruteur, ou les deux membres d'un jury (portraits superposes). @type {string[]} */
+	/** Un recruteur, ou les membres d'un jury (portraits superposes). @type {string[]} */
 	export let ids;
 	/** Diametre en pixels. */
 	export let size = 36;

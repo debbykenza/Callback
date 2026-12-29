@@ -5,7 +5,7 @@
 	import CallIcon from '$lib/components/CallIcon.svelte';
 	import PersonaAvatar from '$lib/components/PersonaAvatar.svelte';
 	import ScoreBar from '$lib/components/ScoreBar.svelte';
-	import { personaLook, verdict, verdictLabel } from '$lib/personas.js';
+	import { joinNames, personaLook, verdict, verdictLabel } from '$lib/personas.js';
 
 	// Memes recruteurs que PERSONAS dans backend/app/models.py, ecrits ici pour que la page
 	// s'affiche meme si le backend ne repond pas encore.
@@ -81,9 +81,9 @@
 
 	let jury = ['claire', 'marc'];
 
-	/** Un ou deux recruteurs : un troisieme remplace le plus ancien. @param {string} id */
+	/** Il reste toujours au moins un recruteur. @param {string} id */
 	function toggle(id) {
-		if (!jury.includes(id)) jury = [...jury.slice(-1), id];
+		if (!jury.includes(id)) jury = [...jury, id];
 		else if (jury.length > 1) jury = jury.filter((other) => other !== id);
 	}
 
@@ -221,8 +221,8 @@
 		<div class="{WRAP} py-16 lg:py-[104px]">
 			<h2 class={TITLE}>Choisis qui sera en face de toi</h2>
 			<p class="mb-9 mt-4 max-w-[36em] text-lg text-[#2b4743]">
-				Un seul recruteur, ou un jury de deux qui se relaient et rebondissent sur tes réponses. Touche un visage pour composer
-				ton jury.
+				Un seul recruteur, ou un jury de deux à quatre personnes qui se relaient et rebondissent sur tes réponses. Touche un
+				visage pour composer ton jury.
 			</p>
 			<div class="grid grid-cols-2 gap-3.5 md:grid-cols-4 lg:gap-5">
 				{#each RECRUITERS as recruiter (recruiter.id)}
@@ -251,7 +251,7 @@
 				{/each}
 			</div>
 			<p aria-live="polite" class="mt-8 font-display text-[22px] font-semibold leading-[1.3] tracking-[-0.015em] text-teal-900 lg:text-[29px]">
-				{names.length > 1 ? `${names.join(' et ')} forment ton jury. Chacun donnera sa note.` : `${names[0]} te reçoit en tête-à-tête.`}
+				{names.length > 1 ? `${joinNames(names)} forment ton jury. Chacun donnera sa note.` : `${names[0]} te reçoit en tête-à-tête.`}
 			</p>
 			<dl class="mt-8 grid gap-x-8 gap-y-6 border-t border-[#a9cdc6] pt-7 sm:grid-cols-2 lg:grid-cols-4">
 				{#each SETTINGS as setting}
