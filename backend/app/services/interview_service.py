@@ -14,6 +14,7 @@ from app.interview_options import (
     MAX_FOLLOWUPS,
     MAX_MIXED_SKILLS,
     MOTIVATION_THEMES,
+    QUESTIONS,
     SUBJECT_COUNT,
     TECHNICAL_THEMES,
     InterviewSettings,
@@ -43,12 +44,12 @@ CLOSING = "__closing__"
 # Ce qu'evaluent les etapes sans competence, pour situer une question du candidat.
 STEP_SUBJECTS = {OPENING: "la presentation du candidat", CLOSING: "la motivation du candidat pour ce poste"}
 END_MESSAGES = {
-    "fr": "Merci pour tes réponses, on s'arrête là. Tu peux terminer l'entretien pour voir ta fiche récapitulative.",
-    "en": "Thank you for your answers, that's all for today. You can now end the interview to see your summary.",
+    "fr": "Merci pour cet échange, c'était un plaisir de te rencontrer. Tu vas découvrir ton bilan dans un instant. Bonne journée, et au revoir !",
+    "en": "Thank you for your time, it was a pleasure to meet you. You'll see your summary in a moment. Have a good day, and goodbye!",
 }
 JURY_END_MESSAGES = {
-    "fr": "Merci pour tes réponses. {colleagues} et moi avons ce qu'il nous faut : notre bilan est prêt.",
-    "en": "Thank you for your answers. {colleagues} and I have everything we need: our summary is ready.",
+    "fr": "Merci pour cet échange. {colleagues} et moi avons été ravis de te rencontrer. Tu vas découvrir notre bilan dans un instant. Bonne journée, et au revoir !",
+    "en": "Thank you for your time. {colleagues} and I were delighted to meet you. You'll see our summary in a moment. Have a good day, and goodbye!",
 }
 # Valeurs mises par l'extraction quand l'offre ne nomme pas l'entreprise.
 COMPANY_PLACEHOLDERS = {"Entreprise", "Entreprise non precisee"}
@@ -68,7 +69,7 @@ def _build_slots(
         subjects = [*_pick_skills(job_offer, cv, count, match), *TECHNICAL_THEMES]
     else:
         subjects = [*_pick_skills(job_offer, cv, min(count, MAX_MIXED_SKILLS), match), *HR_THEMES]
-    return [OPENING, *list(dict.fromkeys(subjects))[:count], CLOSING]
+    return [OPENING, *list(dict.fromkeys(subjects))[:count], CLOSING, QUESTIONS]
 
 
 def _pick_skills(job_offer: JobOffer, cv: CV, count: int, match: CVOfferMatch | None) -> list[str]:
@@ -246,6 +247,13 @@ def _join(reply: str, question: str) -> str:
     return "\n\n".join(part for part in (reply, question) if part)
 
 
+def _ready_goodbye(session: InterviewSession, colleagues: list[str]) -> str:
+    language = session.settings["language"]
+    if not colleagues:
+        return END_MESSAGES[language]
+    return JURY_END_MESSAGES[language].format(colleagues=", ".join(PERSONAS[p]["name"] for p in colleagues))
+
+
 def submit_answer(db: Session, session: InterviewSession, content: str) -> InterviewSession:
     if session.status != "active":
         raise ValueError("Cet entretien est deja termine.")
@@ -268,13 +276,16 @@ def submit_answer(db: Session, session: InterviewSession, content: str) -> Inter
     db.add(answer)
 
     current_skill = session.slots[session.current_slot_index]
-    needs_check = current_skill not in (OPENING, CLOSING)
+    their_turn = current_skill == QUESTIONS
+    if their_turn:
+        answer.question_row = CandidateQuestion()  # rien a juger : ses questions, ou « non merci »
 
+    needs_check = current_skill not in (OPENING, CLOSING, QUESTIONS)
     can_follow_up = needs_check and followups_done(session) < MAX_FOLLOWUPS[settings["difficulty"]]
     reply = ""
 
     # Sans relance possible, l'appel ne sert que si le candidat semble poser une question.
-    if can_follow_up or find_questions(content):
+    if can_follow_up or their_turn or find_questions(content):
         check = llm.check_answer(
             persona_name=persona_meta["name"],
             skill=STEP_SUBJECTS.get(current_skill, current_skill),
@@ -287,8 +298,8 @@ def submit_answer(db: Session, session: InterviewSession, content: str) -> Inter
         reply = check["reply"]
         if check["only_question"]:
             # On lui repond et on reste sur la meme question, sans compter de relance.
-            answer.question_row = CandidateQuestion()
-            pending = check["followup"] or previous_question.split("\n\n")[-1]
+            answer.question_row = answer.question_row or CandidateQuestion()
+            pending = check["followup"] or ("" if their_turn else previous_question.split("\n\n")[-1])
             db.add(new_message(session, _join(reply, pending), speaker))
             db.commit()
             db.refresh(session)
@@ -306,19 +317,16 @@ def submit_answer(db: Session, session: InterviewSession, content: str) -> Inter
 
     if session.current_slot_index >= len(session.slots):
         session.status = "ready_to_end"
-        goodbye = (
-            JURY_END_MESSAGES[settings["language"]].format(colleagues=", ".join(PERSONAS[p]["name"] for p in colleagues))
-            if colleagues
-            else END_MESSAGES[settings["language"]]
-        )
-        db.add(new_message(session, _join(reply, goodbye), speaker))
+        goodbye = reply if their_turn and reply else _join(reply, _ready_goodbye(session, colleagues))
+        db.add(new_message(session, goodbye, speaker))
         db.commit()
         db.refresh(session)
         return session
 
     next_skill = session.slots[session.current_slot_index]
     is_closing = next_skill == CLOSING
-    cv_context = "" if is_closing or next_skill in MOTIVATION_THEMES else _retrieve_cv_context(db, session.cv_id, next_skill)
+    no_extract = is_closing or next_skill == QUESTIONS or next_skill in MOTIVATION_THEMES
+    cv_context = "" if no_extract else _retrieve_cv_context(db, session.cv_id, next_skill)
 
     if reply:
         context["reply"] = reply

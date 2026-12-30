@@ -3,7 +3,7 @@ aient la meme qualite quel que soit le fournisseur choisi."""
 
 import re
 
-from app.interview_options import DEFAULT_SETTINGS, InterviewSettings, Language
+from app.interview_options import DEFAULT_SETTINGS, QUESTIONS, InterviewSettings, Language
 from app.llm.base import (
     AnswerCheck,
     AnsweredQuestion,
@@ -121,7 +121,22 @@ def _titled(colleagues: list[Colleague]) -> list[str]:
     return [f"{c['name']} ({c['title']})" for c in colleagues]
 
 
-def _system(persona_name: str, persona_tag: str, job_title: str, context: InterviewContext) -> str:
+_ONE_QUESTION = "Pose UNE seule question, naturelle et concise (2 phrases maximum), sans preambule."
+# Accueil : commun a l'ecrit et a la visio.
+PRESENT_OFFER = (
+    "presente l'entreprise, puis le poste et ses deux ou trois missions principales, en 3 a 5 phrases courtes et avec "
+    "tes mots, comme on le fait avant de laisser la parole au candidat. Tiens-t'en a ce que dit l'offre : si elle ne "
+    "decrit pas l'entreprise, passe directement au poste, sans le faire remarquer"
+)
+GOODBYE = (
+    "remercie-le pour l'echange, dis-lui qu'il va decouvrir son bilan dans un instant, souhaite-lui une bonne journee "
+    "et dis-lui au revoir, en 2 ou 3 phrases chaleureuses. Ne juge pas ses reponses et n'annonce ni decision, ni delai"
+)
+
+
+def _system(
+    persona_name: str, persona_tag: str, job_title: str, context: InterviewContext, form: str = _ONE_QUESTION
+) -> str:
     company = f" chez {context['company']}" if context["company"] else ""
     settings = _settings(context)
     language = LANGUAGE_NAMES[settings["language"]]
@@ -138,7 +153,7 @@ def _system(persona_name: str, persona_tag: str, job_title: str, context: Interv
     return (
         f"Tu es {persona_name}, une recruteuse/recruteur virtuel{style} qui mene en {language} un "
         f"entretien d'embauche pour le poste de {job_title}{company}. Tu tutoies le candidat.{only} "
-        "Pose UNE seule question, naturelle et concise (2 phrases maximum), sans preambule.\n"
+        f"{form}\n"
         "Regles :\n"
         "- La question doit etre propre a cette offre et a ce candidat : elle ne pourrait pas "
         "etre posee telle quelle pour un autre poste.\n"
@@ -183,13 +198,27 @@ def question_prompt(
     is_closing: bool,
     context: InterviewContext,
 ) -> tuple[str, str]:
+    form = _ONE_QUESTION
     if is_opening:
-        task = (
-            "Salue le candidat, presente-toi par ton prenom et pose la question d'ouverture : "
-            "qu'il se presente et relie son parcours a ce poste."
+        form = "Parle comme a l'oral : des phrases courtes et naturelles, sans liste ni titre."
+        colleagues = context.get("colleagues")
+        beside = (
+            f" Presente aussi {join_names(_titled(colleagues))}, a cote de toi, avec la fonction de chacun."
+            if colleagues
+            else ""
         )
-        if colleagues := context.get("colleagues"):
-            task += f" Presente aussi {join_names(_titled(colleagues))}, a cote de toi, avec la fonction de chacun."
+        task = (
+            "Ouvre l'entretien, en trois paragraphes separes par une ligne vide :\n"
+            f"1. Salue le candidat et presente-toi par ton prenom.{beside}\n"
+            f"2. Ensuite, {PRESENT_OFFER}.\n"
+            "3. Pose la question d'ouverture, une seule : qu'il se presente et relie son parcours a ce poste."
+        )
+    elif skill == QUESTIONS:
+        form = "Parle comme a l'oral, en 2 ou 3 phrases courtes."
+        task = (
+            "Tu as pose toutes tes questions. Reagis en une phrase a la derniere reponse du candidat, sans la juger, "
+            "puis demande-lui s'il a des questions sur le poste, l'equipe ou l'entreprise. Ne conclus pas encore."
+        )
     elif is_closing:
         task = (
             "Pose la question de cloture, sur sa motivation pour ce poste. Appuie-toi sur un "
@@ -217,7 +246,7 @@ def question_prompt(
         )
     elif not is_opening:
         task += _REPLY_FIRST
-    return _system(persona_name, persona_tag, job_title, context), f"{_documents(context)}\n\n{task}"
+    return _system(persona_name, persona_tag, job_title, context, form), f"{_documents(context)}\n\n{task}"
 
 
 def _asked(context: InterviewContext) -> str:
@@ -237,6 +266,23 @@ def followup_prompt(
     return _system(persona_name, "", job_title, context), f"{_documents(context)}\n\n{task}"
 
 
+def _candidate_turn_prompt(persona_name: str, answer: str, job_title: str, context: InterviewContext) -> tuple[str, str]:
+    """Fin de l'entretien : le candidat pose ses questions, ou dit qu'il n'en a plus."""
+    task = (
+        f"Tu as demande au candidat s'il a des questions. Il repond : « {answer[:1200]} ».\n"
+        "1. S'il te pose une ou plusieurs questions, meme sans point d'interrogation, \"only_question\" vaut true. "
+        f"Reponds a chacune dans \"reply\". {REPLY_RULES} Dans \"followup\", demande-lui en une phrase courte s'il a "
+        "une autre question, sans reprendre la formule deja employee.\n"
+        "2. S'il annonce une question sans la poser encore, \"only_question\" vaut true, \"reply\" l'invite a la poser et "
+        "\"followup\" est vide.\n"
+        "3. S'il n'a pas ou plus de question, \"only_question\" vaut false et \"followup\" est vide. Dans \"reply\", "
+        f"conclus l'entretien : {GOODBYE}.\n"
+        'Renvoie un JSON : {"only_question": true, "reply": "...", "followup": "..."}.'
+    )
+    form = "Tu ne poses plus de question d'entretien. Parle comme a l'oral, en phrases courtes."
+    return _system(persona_name, "", job_title, context, form), f"{_documents(context)}\n\n{task}"
+
+
 def answer_check_prompt(
     persona_name: str,
     skill: str,
@@ -246,6 +292,8 @@ def answer_check_prompt(
     context: InterviewContext,
     can_follow_up: bool,
 ) -> tuple[str, str]:
+    if skill == QUESTIONS:
+        return _candidate_turn_prompt(persona_name, answer, job_title, context)
     colleagues = context.get("colleagues")
     again = f"la question de {colleagues[0]['name']}" if colleagues else "ta question"
     task = (
@@ -368,7 +416,8 @@ _SUMMARY = (
 )
 _QUESTIONS_NOTE = (
     "\nQuand le candidat pose une question au recruteur, ce n'est pas une reponse vague et ca ne doit pas baisser sa "
-    f"note. Les messages marques « {ONLY_ASKS_LABEL} » sont uniquement des questions de sa part."
+    f"note. Les messages marques « {ONLY_ASKS_LABEL} » sont ses questions, ou sa reponse quand on lui demande s'il en a : ne "
+    "les evalue pas."
 )
 _OPINIONS = (
     '"opinions" : un objet par recruteur, dans cet ordre : {members}. Chacun juge selon sa fonction et son '

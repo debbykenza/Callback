@@ -75,7 +75,10 @@ class MatchResult(TypedDict):
 
 
 class AnswerCheck(TypedDict):
-    """Lecture d'un message du candidat. Avec `only_question`, `followup` repose la question en cours."""
+    """Lecture d'un message du candidat. Avec `only_question`, `followup` repose la question en cours.
+
+    A l'etape QUESTIONS, `followup` demande s'il a une autre question ; quand il n'en a plus,
+    `only_question` est faux et `reply` est l'au revoir ("" : un au revoir tout pret est utilise)."""
 
     only_question: bool  # il interroge le recruteur sans repondre a la question posee
     reply: str  # reponse du recruteur a la question du candidat ; "" s'il n'en pose pas

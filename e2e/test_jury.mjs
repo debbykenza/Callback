@@ -91,7 +91,16 @@ async function writtenJury(page) {
 			await shot(page, '2-ecrit');
 		}
 	}
+	console.log('   -> le candidat pose ses questions, puis le jury dit au revoir');
+	await see(page, 'Tes questions au jury');
+	await page.fill('textarea', 'Combien de personnes compte l’équipe ?');
+	await button(page, 'Envoyer').click();
+	await see(page, 'As-tu une autre question ?');
+	await shot(page, '2-tes-questions');
+	await button(page, "Je n'ai pas d'autre question").click();
+	await see(page, 'au revoir !');
 	await see(page, 'Claire et Marc ont chacun leur avis.');
+	await shot(page, '2-au-revoir');
 
 	console.log('3) Bilan du jury...');
 	await button(page, 'Voir le bilan du jury').click();
@@ -157,6 +166,12 @@ async function visio(page, { people, label }) {
 	await button(page, 'Passer en visio').click();
 	await button(page, 'Allumer mon micro').click();
 	await button(page, 'Rejoindre la visio').click();
+	await page.getByText('À toi de poser tes questions').waitFor({ timeout: 90000 });
+	await shot(page, `8-tes-questions-${label}`);
+	await see(page, "Dis au revoir, l'appel va se fermer tout seul");
+	await shot(page, `8-au-revoir-${label}`);
+	// Raccrocher pendant l'au revoir : l'entretien est bien termine, il n'y a rien a reprendre.
+	if (!jury) await button(page, 'Raccrocher').click();
 	await page.getByRole('heading', { name: "L'entretien est terminé" }).waitFor({ timeout: 90000 });
 	await shot(page, `8-fin-${label}`);
 	await button(page, jury ? 'Voir le bilan du jury' : 'Voir le bilan').click();

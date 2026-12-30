@@ -53,7 +53,7 @@ def check_prompts():
     assert "toi et Claire (Ressources humaines)" in system
     assert "A la question de Claire « Q1 »" in user and "Claire : Q1" in user, user
     _, opening = prompts.question_prompt("Marc", "", "", "", "Dev", True, False, {**context, "history": []})
-    assert "Presente aussi Claire" in opening
+    assert "Presente aussi Claire" in opening and "missions principales" in opening
     trio = {**context, "colleagues": [*context["colleagues"], {"name": "Léa", "title": "Chargée de recrutement"}]}
     system, user = prompts.answer_check_prompt("Marc", "React", "Q1", "R1", "Dev", trio, True)
     assert "Vous etes 3" in system and "toi, Claire (Ressources humaines) et Léa (Chargée de recrutement)" in system
@@ -191,8 +191,8 @@ def main():
         assert all(PERSONAS[p]["name"] in session["messages"][0]["content"] for p in everyone)
         while session["status"] == "active":
             session = answer(session, CONCRETE)
-        assert speakers(session) == [*everyone, "jade"]
-        assert "Léa, Marc, Claire et moi" in session["messages"][-1]["content"], session["messages"][-1]["content"]
+        assert speakers(session) == [*everyone, "jade", "marc"]
+        assert "Jade, Claire, Léa et moi" in session["messages"][-1]["content"], session["messages"][-1]["content"]
         summary = post(f"/api/sessions/{session['id']}/end")
         assert [o["persona"] for o in summary["opinions"]] == everyone
         assert summary["score"] == round(sum(o["score"] for o in summary["opinions"]) / 4)

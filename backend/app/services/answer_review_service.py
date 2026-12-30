@@ -30,18 +30,20 @@ def pair_questions(messages: list[Message]) -> list[AnsweredQuestion]:
     """Regroupe chaque question avec sa reponse, et les relances avec la question d'origine.
 
     A la voix, une meme prise de parole peut etre enregistree en plusieurs messages. Quand le candidat
-    a interroge le recruteur, cet apartee est laisse de cote : sa vraie reponse vient ensuite."""
+    a interroge le recruteur, cet apartee est laisse de cote : sa vraie reponse vient ensuite. L'accueil
+    presente d'abord le poste : seul son dernier paragraphe est la question."""
     turns: list[dict] = []
     aside = False
-    for m in messages:
+    for index, m in enumerate(messages):
+        content = m.content.split("\n\n")[-1] if index == 0 else m.content
         if m.role == "user":
             aside = m.only_asks
         if aside:
             continue
         if turns and turns[-1]["role"] == m.role:
-            turns[-1]["content"] += f"\n{m.content}"
+            turns[-1]["content"] += f"\n{content}"
         else:
-            turns.append({"role": m.role, "content": m.content, "is_followup": m.is_followup})
+            turns.append({"role": m.role, "content": content, "is_followup": m.is_followup})
 
     questions: list[AnsweredQuestion] = []
     for asked, answered in zip(turns, turns[1:]):

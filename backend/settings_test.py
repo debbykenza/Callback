@@ -96,7 +96,7 @@ def main():
 
         def slots(session):
             with SessionLocal() as db:
-                return db.get(InterviewSession, session["id"]).slots[1:-1]
+                return db.get(InterviewSession, session["id"]).slots[1:-2]
 
         def instruction(session):
             """Consigne que recevrait Gemini Live si l'entretien passait a l'oral maintenant."""

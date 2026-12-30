@@ -5,7 +5,7 @@ from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Tex
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
-from app.interview_options import DEFAULT_SETTINGS, InterviewSettings
+from app.interview_options import DEFAULT_SETTINGS, QUESTIONS, InterviewSettings
 
 
 def _uuid() -> str:
@@ -125,11 +125,16 @@ class InterviewSession(Base):
     @property
     def step(self) -> int:
         """Numero de la question en cours, a partir de 1."""
-        return min(self.current_slot_index + 1, len(self.slots))
+        return min(self.current_slot_index + 1, self.steps)
 
     @property
     def steps(self) -> int:
-        return len(self.slots)
+        return len(self.slots) - (QUESTIONS in self.slots)
+
+    @property
+    def your_turn(self) -> bool:
+        """Le recruteur a fini : c'est au candidat de poser ses questions."""
+        return QUESTIONS in self.slots[: self.current_slot_index + 1]
 
 
 class SessionSettings(Base):

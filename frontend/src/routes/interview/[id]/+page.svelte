@@ -64,6 +64,7 @@
 	$: statusOf = (persona) => {
 		if (isOver) return 'A rendu son avis';
 		if (sending) return 'Réfléchit à la suite';
+		if (session.your_turn && persona === lastSpeaker) return 'Attend tes questions';
 		return persona === lastSpeaker ? 'Attend ta réponse' : 'Écoute et prend des notes';
 	};
 
@@ -74,7 +75,7 @@
 	function reason(messages, index) {
 		const message = messages[index];
 		if (message.role !== 'assistant') return '';
-		if (messages[index - 1]?.only_asks) return ', répond à ta question';
+		if (messages[index - 1]?.only_asks && !(isOver && index === messages.length - 1)) return ', répond à ta question';
 		if (message.is_followup) return jury ? ', rebondit sur ta réponse' : ', relance sur ta réponse';
 		const previous = messages.slice(0, index).findLast((m) => m.role === 'assistant')?.persona;
 		const last = isOver && index === messages.length - 1;
@@ -98,6 +99,11 @@
 			error = e.message;
 		}
 	});
+
+	async function noQuestion() {
+		draft = session.settings.language === 'en' ? "No, that's all clear, thank you." : "Non, c'est très clair, merci.";
+		await send();
+	}
 
 	async function send() {
 		if (!draft.trim() || sending || isOver) return;
@@ -323,7 +329,9 @@
 			{:else}
 				<div>
 					<label for="answer" class="mb-1.5 block text-[13.5px] font-semibold text-teal-900">
-						{jury ? 'Ta réponse au jury' : `Ta réponse à ${names}`}{session.settings.language === 'en' ? ', en anglais' : ''}
+						{#if session.your_turn}{jury ? 'Tes questions au jury' : `Tes questions à ${names}`}{:else}{jury
+								? 'Ta réponse au jury'
+								: `Ta réponse à ${names}`}{/if}{session.settings.language === 'en' ? ', en anglais' : ''}
 					</label>
 					<div class="flex items-end gap-3">
 						<textarea
@@ -332,7 +340,9 @@
 							on:keydown={onKeydown}
 							disabled={sending}
 							rows="3"
-							placeholder="Entrée pour envoyer, Maj+Entrée pour aller à la ligne"
+							placeholder={session.your_turn
+								? 'Le poste, les missions, l’équipe… Que veux-tu savoir ?'
+								: 'Entrée pour envoyer, Maj+Entrée pour aller à la ligne'}
 							class="min-w-0 flex-1 resize-none rounded-xl border border-[#a9c5c0] bg-white p-3 text-base leading-normal text-ink placeholder:text-[#6d8783] focus:border-teal-600 focus:outline-none disabled:bg-[#f5f9f8]"
 						></textarea>
 						<button
@@ -344,6 +354,16 @@
 							Envoyer
 						</button>
 					</div>
+					{#if session.your_turn}
+						<button
+							type="button"
+							on:click={noQuestion}
+							disabled={sending || !!draft.trim()}
+							class="mt-1 min-h-11 text-sm font-semibold text-teal-700 disabled:opacity-40"
+						>
+							Je n'ai pas d'autre question
+						</button>
+					{/if}
 				</div>
 			{/if}
 		{:else if !error}

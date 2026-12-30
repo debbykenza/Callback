@@ -273,11 +273,24 @@ def main():
             received, code = read_until_close(ws)
         assert code == 1011 and "quota depasse" in received[-1]["message"], received
 
-        # --- Fin de l'entretien ---
-        install([step(last_step), END_OF_TURN, says("Merci, l'entretien est termine."), END_OF_TURN])
+        # --- Fin de l'entretien : Gemini veut conclure, mais le candidat pose d'abord ses questions ---
+        fake = install([
+            step(last_step), says("As-tu des questions ?"), END_OF_TURN,
+            heard("Quel est le rythme ?"), says("L'annonce ne le dit pas. Une autre question ?"), END_OF_TURN,
+            # « Bien sur » est dit avant l'appel de l'outil : ce n'est pas encore l'au revoir.
+            heard("Non merci."), says("Bien sur."), step(last_step), END_OF_TURN,
+            says("Merci, l'entretien est termine."), END_OF_TURN,
+        ])
         with call(interview) as ws:
             ws.send_json({"type": "auth", "token": token})
             received, code = read_until_close(ws)
+        assert "s'il/elle a des questions" in fake.sessions[0].tool_results[0]
+        assert "dis-lui au revoir" in fake.sessions[0].tool_results[1]
+        assert "presente l'entreprise" in fake.configs[0].system_instruction
+        steps = [(m["step"], m["your_turn"]) for m in received if m["type"] == "step"]
+        assert steps == [(5, True)], steps
+        asked = [m["only_asks"] for m in reload(interview)["messages"] if m["role"] == "user"]
+        assert asked[-2:] == [True, True] and not any(asked[:-2]), asked
         assert code == 1000 and received[-1] == {"type": "status", "state": "finished"}, received
         assert received[-2]["text"] == "Merci, l'entretien est termine."
         assert reload(interview)["status"] == "ready_to_end"
@@ -285,6 +298,18 @@ def main():
         summary = client.post(f"/api/sessions/{interview['id']}/end", headers=headers)
         assert summary.status_code == 200, summary.text
         print("OK la fin est detectee et la fiche se genere")
+
+        # --- Gemini a dit au revoir avant de conclure, puis se tait : l'appel se ferme quand meme ---
+        voice_service.GOODBYE_TIMEOUT_SECONDS = 0.2
+        silent = new_interview()
+        install([step(5), says("Des questions ?"), END_OF_TURN, heard("Non."), says("Au revoir."), step(6), END_OF_TURN])
+        with call(silent) as ws:
+            ws.send_json({"type": "auth", "token": token})
+            received, code = read_until_close(ws)
+        assert code == 1000 and received[-1] == {"type": "status", "state": "finished"}, received
+        assert reload(silent)["status"] == "ready_to_end"
+        voice_service.GOODBYE_TIMEOUT_SECONDS = 5
+        print("OK l'appel ne reste pas ouvert si Gemini se tait")
 
         # --- Le candidat interroge le recruteur ---
         curious = new_interview()
@@ -331,18 +356,20 @@ def main():
             [heard("Je suis en ecole d'ingenieur."), step(1), says("Parle-moi de React."), END_OF_TURN],
             # Coupee par le candidat, Claire garde la parole.
             [heard("Euh, oui."), says("Un exemple"), content(interrupted=True), END_OF_TURN, says("Un exemple precis ?"), END_OF_TURN],
-            [heard("Le projet LifeCard."), step(5), says("Merci, c'est termine."), END_OF_TURN],
+            [heard("Le projet LifeCard."), step(5), says("As-tu des questions ?"), END_OF_TURN],
+            [heard("Et l'equipe ?"), says("L'annonce ne le dit pas. Autre chose ?"), END_OF_TURN],
+            [heard("Non merci."), step(6), says("Merci, au revoir."), END_OF_TURN],
         )
         with call(jury) as ws:
             ws.send_json({"type": "auth", "token": token})
             received, code = read_until_close(ws)
         assert code == 1000 and received[-1] == {"type": "status", "state": "finished"}, received
-        assert [m["persona"] for m in received if m["type"] == "speaker"] == ["claire", "marc", "claire", "marc"]
+        assert [m["persona"] for m in received if m["type"] == "speaker"] == ["claire", "marc"] * 3
         assert [m["step"] for m in received if m["type"] == "step"] == [2, 5], received
         voices = [c.speech_config.voice_config.prebuilt_voice_config.voice_name for c in fake.configs]
-        assert voices == ["Aoede", "Charon", "Aoede", "Charon"], voices
+        assert voices == ["Aoede", "Charon"] * 3, voices
         assert "l'appel commence" in fake.sessions[0].history[0][1]
-        assert [s.history for s in fake.sessions[1:]] == [None] * 3, "apres un relais, le candidat a la parole"
+        assert [s.history for s in fake.sessions[1:]] == [None] * 5, "apres un relais, le candidat a la parole"
         assert all(c.session_resumption.handle is None for c in fake.configs)
         third = fake.configs[2].system_instruction
         assert "Tu es Claire" in third and "Marc : Parle-moi de React." in third
@@ -350,7 +377,8 @@ def main():
         assert "ne relance plus" in fake.configs[3].system_instruction, "la relance de Claire compte pour Marc"
         jury = reload(jury)
         said = [(m["persona"], m["is_followup"]) for m in jury["messages"] if m["role"] == "assistant"]
-        assert said == [("claire", False), ("marc", False), ("claire", True), ("claire", False), ("marc", False)], said
+        assert said == [("claire", False), ("marc", False), ("claire", True), ("claire", False), ("marc", False),
+                        ("claire", False), ("marc", False)], said
         assert jury["messages"][0]["content"] == "Bonjour, je suis Claire.", "l'accueil ecrit n'est pas en double"
         assert jury["status"] == "ready_to_end"
         summary = client.post(f"/api/sessions/{jury['id']}/end", headers=headers).json()

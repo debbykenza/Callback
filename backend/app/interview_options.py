@@ -25,6 +25,10 @@ DEFAULT_SETTINGS: InterviewSettings = {
     "language": "fr",
 }
 
+# Derniere etape : le candidat pose ses questions au recruteur. Elle ne compte pas comme une question
+# de l'entretien, et les entretiens plus anciens ne l'ont pas.
+QUESTIONS = "__questions__"
+
 # Nombre de sujets abordes entre la presentation et la question de cloture.
 SUBJECT_COUNT = {"short": 2, "standard": 3, "long": 6}
 # Dans un entretien mixte long, le reste des sujets est comportemental.

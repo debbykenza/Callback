@@ -11,6 +11,7 @@ import re
 
 from app.interview_options import (
     DEFAULT_SETTINGS,
+    QUESTIONS,
     THEME_QUESTIONS,
     InterviewSettings,
     Language,
@@ -52,7 +53,6 @@ _DIFFICULTY_HINTS = {
     "fr": {"easy": " Un exemple simple suffit.", "hard": " Sois précis sur tes choix et leurs limites."},
     "en": {"easy": " A simple example is enough.", "hard": " Be precise about your choices and their limits."},
 }
-_GREETING = re.compile(r"^(?:Bonjour|Hello), .*? (?:Je suis|I'm) .*?\.\s+")
 _CONTACT = re.compile(r"@|https?://|www\.|(?:\d[ .]?){9,}")
 
 
@@ -169,25 +169,46 @@ class MockLLMProvider(LLMProvider):
     ) -> str:
         settings = context.get("settings") or DEFAULT_SETTINGS
         language = settings["language"]
+        if skill == QUESTIONS:
+            if language == "en":
+                return "Thank you, I have everything I need. Now it's your turn: do you have any questions about the job, the team or the company?"
+            return "Merci, j'ai fait le tour de mes questions. À toi maintenant : as-tu des questions sur le poste, l'équipe ou l'entreprise ?"
         hint = "" if is_opening or is_closing else _DIFFICULTY_HINTS[language].get(settings["difficulty"], "")
         if not is_opening and not is_closing and skill in THEME_QUESTIONS:
             return THEME_QUESTIONS[skill][language == "en"] + hint
         if language == "en":
             return self._english_question(persona_name, skill, job_title, is_opening, is_closing, context) + hint
         answers = [m["content"] for m in context["history"] if m["role"] == "user"]
-        asked = " ".join(m["content"] for m in context["history"] if m["role"] == "assistant")
+        # Sans l'accueil, qui cite deja les missions en presentant le poste.
+        asked = " ".join(m["content"] for m in context["history"][1:] if m["role"] == "assistant")
         job = self._job_label(job_title)
         if is_opening:
             colleagues = [f"{c['name']}, {_lower_first(c['title'])}" for c in context.get("colleagues", [])]
             beside = f", et voici {' ; '.join(colleagues)}" if colleagues else ""
             return (
-                f"Bonjour, merci de prendre le temps. Je suis {persona_name}{beside}. Peux-tu commencer par te "
-                f"presenter et me dire ce qui, dans ton parcours, t'amene vers le poste {job} ?"
+                f"Bonjour, merci de prendre le temps. Je suis {persona_name}{beside}.\n\n"
+                f"{self._presentation(job, context)}\n\n"
+                "Peux-tu te présenter et me dire ce qui, dans ton parcours, t'amène vers ce poste ?"
             )
         if is_closing:
             return self._closing_question(job, context, asked)
 
         return self._skill_question(skill, cv_context, context, answers, asked) + hint
+
+    @staticmethod
+    def _presentation(job: str, context: InterviewContext) -> str:
+        """Le poste en quelques phrases, avec les mots de l'offre."""
+        company, offer = context["company"], context["offer_text"]
+        lines = [f"Avant de t'écouter, quelques mots sur le poste. Nous recrutons pour le poste {job}{f' chez {company}' if company else ''}."]
+        body = "\n".join(line for line in offer.strip().splitlines()[1:] if not _BULLET.match(line) and line.strip() != company)
+        about = next((s for s in split_sentences(body) if len(s.split()) >= 6 and not looks_like_list(s)), "")
+        if about:
+            lines.append(f"Voici comment l'annonce en parle : « {shorten(about, 200).rstrip('.')} ».")
+        if missions := _find_missions(offer)[:3]:
+            lines.append(f"Tes principales missions : {' ; '.join(_lower_first(m) for m in missions)}.")
+        elif skills := find_skills(offer)[:4]:
+            lines.append(f"Au quotidien, tu travaillerais avec {join_names(skills)}.")
+        return " ".join(lines)
 
     def _english_question(
         self, persona_name: str, skill: str, job_title: str, is_opening: bool, is_closing: bool, context: InterviewContext
@@ -195,10 +216,14 @@ class MockLLMProvider(LLMProvider):
         job = self._job_label(job_title).replace("« ", "“").replace(" »", "”")
         if is_opening:
             names = [c["name"] for c in context.get("colleagues", [])]
+            skills = find_skills(context["offer_text"])[:4]
+            daily = f" Day to day, you would work with {join_names(skills, 'and')}." if skills else ""
             beside = f", and this is {join_names(names, 'and')}, who will also be asking you questions" if names else ""
             return (
-                f"Hello, thank you for your time. I'm {persona_name}{beside}. Could you introduce yourself and tell me "
-                f"what in your background brings you to the {job} position?"
+                f"Hello, thank you for your time. I'm {persona_name}{beside}.\n\n"
+                f"First, a few words about the job. We are hiring for the {job} position"
+                f"{' at ' + context['company'] if context['company'] else ''}.{daily}\n\n"
+                "Could you introduce yourself and tell me what in your background brings you to this job?"
             )
         if is_closing:
             where = f" at {context['company']}" if context["company"] else ""
@@ -347,11 +372,14 @@ class MockLLMProvider(LLMProvider):
         for question in questions:
             rest = rest.replace(question, " ")
         reply = self._reply(questions, context) if questions else ""
+        if skill == QUESTIONS:
+            english = (context.get("settings") or DEFAULT_SETTINGS)["language"] == "en"
+            more = "Do you have any other questions?" if english else "As-tu une autre question ?"
+            return {"only_question": bool(questions), "reply": reply, "followup": more if questions else ""}
         if questions and len(rest.split()) < 6:
             english = (context.get("settings") or DEFAULT_SETTINGS)["language"] == "en"
             back = "Back to the question: " if english else "Revenons à la question : "
             pending = previous_question.split("\n\n")[-1].removeprefix(back)
-            pending = _GREETING.sub("", pending)  # on ne se presente pas deux fois
             return {"only_question": True, "reply": reply, "followup": f"{back}{pending}"}
         followup = ""
         if can_follow_up and not self.assess_specificity(rest, previous_question):

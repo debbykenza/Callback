@@ -10,6 +10,12 @@
 const INPUT_SAMPLE_RATE = 16000;
 const OUTPUT_SAMPLE_RATE = 24000;
 
+// Apres l'au revoir du recruteur, l'appel reste ouvert le temps que le candidat lui reponde.
+const FAREWELL_MIN_MS = 4000;
+const FAREWELL_MAX_MS = 10000;
+const FAREWELL_SILENCE_MS = 1500;
+const VOICE_LEVEL = 0.08;
+
 /** @param {Float32Array} float32Array */
 function floatTo16BitPCM(float32Array) {
 	const out = new Int16Array(float32Array.length);
@@ -91,7 +97,7 @@ export function wsUrlFor(apiBaseUrl, sessionId) {
  *   onStatus?: (state: string) => void,
  *   onPartial?: (t: {role: string, text: string, persona: string | null}) => void,
  *   onTranscript?: (t: {role: string, text: string, persona: string | null}) => void,
- *   onStep?: (step: number) => void,
+ *   onStep?: (step: number, yourTurn: boolean) => void,
  *   onError?: (message: string) => void,
  *   onClose?: () => void
  * }} VoiceHandlers
@@ -175,13 +181,15 @@ export class VoiceInterview {
 				else if (typeof event.data !== 'string') this._onAudio(event.data);
 			};
 			ws.onclose = async () => {
-				this._stopMic();
 				if (!ready) {
+					this._stopMic();
 					reject(new Error('Impossible de se connecter au serveur vocal.'));
 					return;
 				}
-				// Laisse le recruteur finir son au revoir avant de fermer l'ecran d'appel.
+				// Laisse le recruteur finir son au revoir, puis le candidat dire le sien.
 				if (this.finished && !this.stopped) await this._playbackEnd();
+				if (this.finished && !this.stopped) await this._farewell();
+				this._stopMic();
 				this.playbackContext?.close().catch(() => {});
 				this.playbackContext = null;
 				this.outputAnalyser = null;
@@ -256,7 +264,7 @@ export class VoiceInterview {
 			if (payload.role === 'assistant') this.turnEnded = true;
 			this.handlers.onTranscript?.(payload);
 		} else if (payload.type === 'speaker') this.incomingSpeaker = payload.persona;
-		else if (payload.type === 'step') this.handlers.onStep?.(payload.step);
+		else if (payload.type === 'step') this.handlers.onStep?.(payload.step, payload.your_turn);
 		else if (payload.type === 'error') this.handlers.onError?.(payload.message);
 		else if (payload.type === 'status') {
 			if (payload.state === 'interrupted') this._clearPlayback();
@@ -303,6 +311,20 @@ export class VoiceInterview {
 	_playbackEnd() {
 		const remaining = this.playbackContext ? this.playbackTime - this.playbackContext.currentTime : 0;
 		return new Promise((resolve) => setTimeout(resolve, Math.max(0, remaining * 1000)));
+	}
+
+	/** Attend que le candidat ait fini de dire au revoir. Rien n'est plus envoye au serveur. */
+	async _farewell() {
+		this.handlers.onStatus?.('farewell');
+		const start = performance.now();
+		let quietSince = start;
+		while (!this.stopped) {
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			const now = performance.now();
+			if (this.getInputLevel() > VOICE_LEVEL || this.getSpeaker()) quietSince = now;
+			const elapsed = now - start;
+			if (elapsed > FAREWELL_MAX_MS || (elapsed > FAREWELL_MIN_MS && now - quietSince > FAREWELL_SILENCE_MS)) return;
+		}
 	}
 
 	/** @param {ArrayBuffer} arrayBuffer @param {string | null} speaker */
